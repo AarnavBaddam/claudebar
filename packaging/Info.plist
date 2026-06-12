@@ -22,5 +22,11 @@
 	<string>NSApplication</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>MIT License</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>The 🎤 Touch Bar button listens so your words can be typed into your terminal.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Voice mode transcribes what you say and types it into your terminal.</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>ClaudeBar selects the terminal pane a Claude session lives in, so answers reach the right one.</string>
 </dict>
 </plist>

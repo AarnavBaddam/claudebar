@@ -31,14 +31,11 @@ struct Config: Decodable {
     /// limit math, so tune these until 100% lines up with your plan —
     /// run /usage in Claude Code and compare.
     var fiveHourTokenBudget: Int = 4_000_000
-    var weeklyTokenBudget: Int = 60_000_000
+    var weeklyTokenBudget: Int = 85_000_000
 
-    /// Show the 🎤 button (sits where Siri used to). Tapping it fires the
-    /// dictation shortcut key twice — set macOS dictation to "Press Fn
-    /// twice" (default) or change this keycode to match your shortcut
-    /// (63 = Fn, 59 = Control).
+    /// Show the 🎤 button (sits where Siri used to). Tap to listen, tap
+    /// again to stop — the transcription is typed into your terminal.
     var showVoiceButton: Bool = true
-    var voiceKeyCode: Int = 63
 
     /// Show the "skip permissions" shortcut button. It types
     /// `claude --dangerously-skip-permissions` into your terminal —
@@ -68,7 +65,7 @@ struct Config: Decodable {
     private enum CodingKeys: String, CodingKey {
         case skills, terminalBundleIDs, showUsage, offerSkipPermissions
         case showUsageBars, fiveHourTokenBudget, weeklyTokenBudget
-        case showVoiceButton, voiceKeyCode
+        case showVoiceButton
     }
 
     init() {}
@@ -84,6 +81,5 @@ struct Config: Decodable {
         fiveHourTokenBudget = try c.decodeIfPresent(Int.self, forKey: .fiveHourTokenBudget) ?? defaults.fiveHourTokenBudget
         weeklyTokenBudget = try c.decodeIfPresent(Int.self, forKey: .weeklyTokenBudget) ?? defaults.weeklyTokenBudget
         showVoiceButton = try c.decodeIfPresent(Bool.self, forKey: .showVoiceButton) ?? defaults.showVoiceButton
-        voiceKeyCode = try c.decodeIfPresent(Int.self, forKey: .voiceKeyCode) ?? defaults.voiceKeyCode
     }
 }

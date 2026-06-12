@@ -1,67 +1,88 @@
 import Foundation
 
-/// Tails the active session's transcript (the JSONL file Claude Code writes)
-/// and keeps a running token total, so the Touch Bar can show usage live.
+/// Live numbers for the sessions that are actually open, with semantics
+/// you can verify:
+///
+///   ctx — current context size of the most recently active session
+///         (latest assistant message's full input; compare with /context)
+///   out — output tokens generated across all open sessions
+///
+/// The old version summed input tokens across turns, which re-counts the
+/// whole context every turn — a number that looks like usage but isn't.
 final class UsageTracker {
-    private(set) var inputTokens = 0
-    private(set) var outputTokens = 0
+    private struct Watch {
+        let transcriptPath: String
+        var offset: UInt64 = 0
+        var contextTokens = 0
+        var outputTokens = 0
+        var lastActivity = Date.distantPast
+    }
+
+    private var watches: [String: Watch] = [:] // session id → watch
+    private var timer: Timer?
 
     var onUpdate: (() -> Void)?
 
-    private var transcriptURL: URL?
-    private var readOffset: UInt64 = 0
-    private var timer: Timer?
-
-    /// Compact summary for the Touch Bar, e.g. "▲ 41k ▼ 2.3k".
     var summary: String {
-        "▲ \(Self.compact(inputTokens)) ▼ \(Self.compact(outputTokens))"
+        guard !watches.isEmpty else { return "" }
+        let current = watches.values.max { $0.lastActivity < $1.lastActivity }
+        let out = watches.values.reduce(0) { $0 + $1.outputTokens }
+        return "ctx \(Self.compact(current?.contextTokens ?? 0)) · out \(Self.compact(out))"
     }
 
-    func watch(transcriptPath: String) {
-        let url = URL(fileURLWithPath: transcriptPath)
-        // Same transcript? Keep our place instead of recounting.
-        if url != transcriptURL {
-            transcriptURL = url
-            readOffset = 0
-            inputTokens = 0
-            outputTokens = 0
+    func watch(sessionId: String, transcriptPath: String) {
+        if watches[sessionId] == nil {
+            watches[sessionId] = Watch(transcriptPath: transcriptPath)
         }
-        timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
-            self?.poll()
+        if timer == nil {
+            timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+                self?.poll()
+            }
         }
         poll()
     }
 
-    func stop() {
-        timer?.invalidate()
-        timer = nil
+    func unwatch(sessionId: String) {
+        watches.removeValue(forKey: sessionId)
+        if watches.isEmpty {
+            timer?.invalidate()
+            timer = nil
+        }
+        onUpdate?()
     }
 
     private func poll() {
-        guard let url = transcriptURL,
-              let handle = try? FileHandle(forReadingFrom: url) else { return }
-        defer { try? handle.close() }
-
-        handle.seek(toFileOffset: readOffset)
-        let data = handle.readDataToEndOfFile()
-        readOffset += UInt64(data.count)
-        guard !data.isEmpty else { return }
-
         var changed = false
-        for line in data.split(separator: UInt8(ascii: "\n")) {
-            guard let obj = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
-                  obj["type"] as? String == "assistant",
-                  let message = obj["message"] as? [String: Any],
-                  let usage = message["usage"] as? [String: Any] else { continue }
-            inputTokens += usage["input_tokens"] as? Int ?? 0
-            inputTokens += usage["cache_read_input_tokens"] as? Int ?? 0
-            inputTokens += usage["cache_creation_input_tokens"] as? Int ?? 0
-            outputTokens += usage["output_tokens"] as? Int ?? 0
-            changed = true
+        for (id, watch) in watches {
+            var w = watch
+            guard let handle = try? FileHandle(forReadingFrom: URL(fileURLWithPath: w.transcriptPath)) else {
+                continue
+            }
+            handle.seek(toFileOffset: w.offset)
+            let data = handle.readDataToEndOfFile()
+            try? handle.close()
+            w.offset += UInt64(data.count)
+            guard !data.isEmpty else { continue }
+
+            for line in data.split(separator: UInt8(ascii: "\n")) {
+                guard let obj = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
+                      obj["type"] as? String == "assistant",
+                      let message = obj["message"] as? [String: Any],
+                      let usage = message["usage"] as? [String: Any] else { continue }
+                let input = (usage["input_tokens"] as? Int ?? 0)
+                    + (usage["cache_read_input_tokens"] as? Int ?? 0)
+                    + (usage["cache_creation_input_tokens"] as? Int ?? 0)
+                let output = usage["output_tokens"] as? Int ?? 0
+                // The latest message's input IS the context right now.
+                w.contextTokens = input + output
+                w.outputTokens += output
+                w.lastActivity = Date()
+                changed = true
+            }
+            watches[id] = w
         }
         if changed {
-            DispatchQueue.main.async { self.onUpdate?() }
+            onUpdate?()
         }
     }
 

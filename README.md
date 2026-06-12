@@ -38,15 +38,23 @@ goes back to normal.
 - **Plan-mode questions on the bar** — when Claude asks you a question
   (the AskUserQuestion tool), the options appear as numbered buttons.
   Multi-select questions highlight what you've picked; ⏎ submits.
-- **Usage bars** — rolling 5-hour and weekly token bars, like `/usage`,
-  computed from your transcripts. Coral → amber → red as you approach
-  the budget you set in config.
-- **Voice** — a 🎤 at the far right (right where Siri used to live) that
-  fires the macOS dictation shortcut, so you can talk to Claude.
+- **Usage bars** — the current 5-hour block (with a countdown to its
+  reset) and the week, like `/usage`, computed from your transcripts and
+  cached on disk so restarts don't rescan. Coral → amber → red as you
+  approach the budget you set in config.
+- **Voice** — a 🎤 at the far right (right where Siri used to live).
+  Tap, talk, tap ⏹ — the transcription is typed into your terminal,
+  via Apple's Speech framework.
+- **Multi-pane aware** — every hook event is tagged with its session's
+  tty, so with several Claude sessions split across one window, answers
+  go to the pane that asked (tmux panes get `send-keys` directly; iTerm2
+  and Terminal splits are selected first). Labels show which project is
+  asking.
 - **Skill shortcuts** — your most-used slash commands as buttons.
   Configure them in `~/.claudebar/config.json`.
-- **Live usage** — a running token counter for the active session,
-  straight from the session transcript.
+- **Live usage** — `ctx` (current context size of the active session,
+  compare with `/context`) and `out` (tokens generated across open
+  sessions), straight from the session transcripts.
 - **`⚡ skip perms`** — types `claude --dangerously-skip-permissions` for
   you (without pressing Return — that part is on you, deliberately).
 - **esc never leaves** — it's the only Esc this keyboard has, so it's
@@ -122,9 +130,8 @@ runtime and ClaudeBar simply does nothing if they ever disappear.
   "showUsage": true,
   "showUsageBars": true,
   "fiveHourTokenBudget": 4000000,
-  "weeklyTokenBudget": 60000000,
+  "weeklyTokenBudget": 85000000,
   "showVoiceButton": true,
-  "voiceKeyCode": 63,
   "offerSkipPermissions": true,
   "terminalBundleIDs": ["com.apple.Terminal", "com.googlecode.iterm2"]
 }
@@ -134,10 +141,9 @@ Restart ClaudeBar after editing (menu bar ✳ → Quit, then reopen).
 
 - **Token budgets**: Anthropic doesn't publish the real rate-limit math,
   so the bars measure against these budgets. Run `/usage` in Claude Code,
-  compare, and tune until 100% means 100%.
-- **`voiceKeyCode`**: the 🎤 button double-presses this key to trigger
-  macOS dictation. 63 = Fn (the default dictation shortcut), 59 = Control.
-  Make sure dictation is enabled in System Settings → Keyboard.
+  compare, and tune until 100% means 100%. Mind that the bars only see
+  Claude Code activity on this Mac — usage from claude.ai or other
+  devices counts against your real limit but is invisible here.
 
 ## Known quirks
 
@@ -149,12 +155,13 @@ Restart ClaudeBar after editing (menu bar ✳ → Quit, then reopen).
 - Usage counts tokens from the session transcript, including cache reads,
   so it climbs faster than "billed tokens" would. The 5h/7d bars exclude
   cache reads but are still an estimate, not your real rate limit.
-- Question buttons press the option's number in the terminal and ⏎
+- Question buttons press the option's number in the asking pane and ⏎
   presses Return. The highlight on the bar is ClaudeBar's own bookkeeping —
   it can't read the terminal's actual selection, so if you also use the
   keyboard, the two can drift for that one question.
-- The 🎤 needs macOS dictation enabled, and the dictation shortcut set to
-  a double-press of the key in `voiceKeyCode` (Fn by default).
+- The 🎤 asks for Microphone and Speech Recognition permissions on first
+  use. Pane selection in iTerm2/Terminal asks for the Automation
+  permission; declining it just means answers go to the focused pane.
 
 ## Uninstall
 

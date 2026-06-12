@@ -4,6 +4,11 @@ import ApplicationServices
 /// Sends keystrokes to whatever app is frontmost (your terminal).
 /// This is how Touch Bar buttons answer Claude's prompts — macOS requires
 /// the one-time Accessibility permission for it.
+///
+/// Events are posted straight to the frontmost app's PID rather than into
+/// the system HID stream: while a system-modal Touch Bar is up, the Touch
+/// Bar agent treats a system-wide Escape as "dismiss the bar" and your
+/// terminal never sees it. Targeting the PID sidesteps that.
 enum KeySender {
     static let escape: CGKeyCode = 53
     static let returnKey: CGKeyCode = 36
@@ -16,22 +21,19 @@ enum KeySender {
         return AXIsProcessTrustedWithOptions(options)
     }
 
-    /// Fire the macOS dictation shortcut — a double press of the
-    /// configured key (Fn by default). That's how the 🎤 button starts
-    /// voice input.
-    static func startDictation(keyCode: CGKeyCode) {
-        tap(keyCode)
-        // Real double-presses have a beat between them; dictation ignores
-        // two events in the same instant.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-            tap(keyCode)
+    private static func post(_ event: CGEvent?) {
+        guard let event = event else { return }
+        if let app = NSWorkspace.shared.frontmostApplication {
+            event.postToPid(app.processIdentifier)
+        } else {
+            event.post(tap: .cghidEventTap)
         }
     }
 
     static func tap(_ keyCode: CGKeyCode) {
         let source = CGEventSource(stateID: .hidSystemState)
-        CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true)?.post(tap: .cghidEventTap)
-        CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false)?.post(tap: .cghidEventTap)
+        post(CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true))
+        post(CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false))
     }
 
     /// Type arbitrary text using unicode key events, optionally pressing
@@ -43,10 +45,10 @@ enum KeySender {
             let chars = Array(chunk.utf16)
             let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true)
             down?.keyboardSetUnicodeString(stringLength: chars.count, unicodeString: chars)
-            down?.post(tap: .cghidEventTap)
+            post(down)
             let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false)
             up?.keyboardSetUnicodeString(stringLength: chars.count, unicodeString: chars)
-            up?.post(tap: .cghidEventTap)
+            post(up)
         }
         if pressReturn {
             tap(returnKey)

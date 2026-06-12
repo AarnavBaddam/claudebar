@@ -4,8 +4,27 @@ import AppKit
 ///  - hook events arrive over the unix socket and update session state
 ///  - the Touch Bar takes over only while a terminal is frontmost AND
 ///    at least one Claude Code session is alive ("Claude mode")
+///  - prompts queue up per session and are answered in the right pane
 ///  - a small menu bar item for status and quitting
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// What we know about one live Claude Code session.
+    private struct Session {
+        var tty: String?
+        var cwd: String?
+        var transcriptPath: String?
+
+        var project: String? {
+            cwd.map { URL(fileURLWithPath: $0).lastPathComponent }
+        }
+    }
+
+    /// A permission request or plan-mode question waiting for the user.
+    private struct PendingPrompt {
+        let sessionId: String
+        let message: String
+        let question: PlanQuestion?
+    }
+
     private let config = Config.load()
     private let usageTracker = UsageTracker()
     private lazy var usageHistory = UsageHistory(config: config)
@@ -14,12 +33,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var socketServer: HookSocketServer?
     private var statusItem: NSStatusItem?
 
-    /// Live Claude Code sessions, keyed by session id.
-    private var activeSessions: Set<String> = []
-    /// The permission prompt we're currently showing buttons for, if any.
-    private var pendingPermissionMessage: String?
-    /// The plan-mode question we're currently showing options for, if any.
-    private var pendingQuestion: PlanQuestion?
+    private var sessions: [String: Session] = [:]
+    /// Prompts queue in arrival order; the bar shows the first, and
+    /// answering (or the session moving on) advances the queue.
+    private var pendingPrompts: [PendingPrompt] = []
     private var terminalIsFrontmost = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -28,10 +45,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         if config.showUsageBars {
             usageHistory.onUpdate = { [weak self] snapshot in
-                self?.touchBarController.updateUsageBars(fiveHour: snapshot.fiveHourFraction,
-                                                         weekly: snapshot.weeklyFraction)
+                self?.touchBarController.updateUsageBars(snapshot)
             }
             usageHistory.start()
+        }
+
+        touchBarController.onPromptHandled = { [weak self] sessionId in
+            self?.popPrompt(forSession: sessionId)
         }
 
         try? FileManager.default.createDirectory(at: Config.directory,
@@ -65,22 +85,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
+        // Every event refreshes what we know about its session — the tty
+        // tag is what lets answers find the right pane later.
+        if let id = event.sessionId, event.hookEventName != "SessionEnd" {
+            var session = sessions[id] ?? Session()
+            session.tty = event.claudebarTty ?? session.tty
+            session.cwd = event.cwd ?? session.cwd
+            session.transcriptPath = event.transcriptPath ?? session.transcriptPath
+            sessions[id] = session
+        }
+
         switch event.hookEventName {
         case "SessionStart":
-            if let id = event.sessionId { activeSessions.insert(id) }
-            if let transcript = event.transcriptPath {
-                usageTracker.watch(transcriptPath: transcript)
+            if let id = event.sessionId, let transcript = event.transcriptPath {
+                usageTracker.watch(sessionId: id, transcriptPath: transcript)
             }
 
         case "SessionEnd":
-            if let id = event.sessionId { activeSessions.remove(id) }
-            if activeSessions.isEmpty { usageTracker.stop() }
-            pendingPermissionMessage = nil
-            pendingQuestion = nil
+            if let id = event.sessionId {
+                sessions.removeValue(forKey: id)
+                usageTracker.unwatch(sessionId: id)
+                pendingPrompts.removeAll { $0.sessionId == id }
+            }
 
         case "Notification":
-            if event.isPermissionRequest {
-                pendingPermissionMessage = event.message
+            if event.isPermissionRequest, let id = event.sessionId, let message = event.message {
+                enqueue(PendingPrompt(sessionId: id, message: message, question: nil))
             }
 
         case "PreToolUse":
@@ -90,25 +120,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // them the benefit of the doubt.)
             if event.toolName == "AskUserQuestion",
                event.permissionMode == nil || event.permissionMode == "plan",
+               let id = event.sessionId,
                let question = PlanQuestion.parse(fromHookPayload: data) {
-                pendingQuestion = question
+                enqueue(PendingPrompt(sessionId: id, message: question.text, question: question))
             }
 
         case "PostToolUse":
-            if event.toolName == "AskUserQuestion" {
-                pendingQuestion = nil
+            if event.toolName == "AskUserQuestion", let id = event.sessionId {
+                pendingPrompts.removeAll { $0.sessionId == id && $0.question != nil }
             }
 
         case "Stop", "UserPromptSubmit":
-            // Claude finished a turn / the user answered — any prompt we
-            // were showing buttons for is gone.
-            pendingPermissionMessage = nil
-            pendingQuestion = nil
+            // That session finished its turn / got its answer — whatever it
+            // was asking is moot now. Other sessions' prompts stay queued.
+            if let id = event.sessionId {
+                pendingPrompts.removeAll { $0.sessionId == id }
+            }
 
         default:
             break
         }
 
+        refreshTouchBar()
+    }
+
+    private func enqueue(_ prompt: PendingPrompt) {
+        let duplicate = pendingPrompts.contains {
+            $0.sessionId == prompt.sessionId && $0.message == prompt.message
+        }
+        if !duplicate {
+            pendingPrompts.append(prompt)
+        }
+    }
+
+    private func popPrompt(forSession sessionId: String) {
+        if let index = pendingPrompts.firstIndex(where: { $0.sessionId == sessionId }) {
+            pendingPrompts.remove(at: index)
+        }
         refreshTouchBar()
     }
 
@@ -130,17 +178,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - Touch Bar state
 
     private func refreshTouchBar() {
-        let claudeMode = !activeSessions.isEmpty && terminalIsFrontmost
+        let claudeMode = !sessions.isEmpty && terminalIsFrontmost
         guard claudeMode else {
             touchBarController.dismiss()
             return
         }
-        if let message = pendingPermissionMessage {
-            touchBarController.show(.permission(message: message))
-        } else if let question = pendingQuestion {
-            touchBarController.show(.question(question))
-        } else {
+        guard let pending = pendingPrompts.first else {
             touchBarController.show(.idle)
+            return
+        }
+        let session = sessions[pending.sessionId]
+        let prompt = TouchBarController.Prompt(sessionId: pending.sessionId,
+                                               message: pending.message,
+                                               tty: session?.tty,
+                                               project: session?.project)
+        if let question = pending.question {
+            touchBarController.show(.question(question, prompt))
+        } else {
+            touchBarController.show(.permission(prompt))
         }
     }
 

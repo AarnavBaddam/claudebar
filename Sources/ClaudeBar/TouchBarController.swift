@@ -3,26 +3,45 @@ import AppKit
 /// Owns what's on the Touch Bar. Three layouts:
 ///
 ///   idle:        [esc] [✳] [usage] [bars]     [skills…] [⚡] [🎤]
-///   permission:  [esc] [✳] [message]  [Allow Once] [Always Allow] [Reject]
-///   question:    [esc] [✳] [question?]  [1 …] [2 …] [3 …] [4 …] [⏎]
+///   permission:  [esc] [✳] [project: message]  [Allow Once] [Always Allow] [Reject]
+///   question:    [esc] [✳] [project: question?]  [1 …] [2 …] [3 …] [4 …] [⏎]
 ///
 /// Presented system-modally via SystemModalTouchBar (see that file for the
 /// fine print). The physical Esc key disappears while a system-modal bar is
 /// up, which is why we always draw our own as the leftmost item. The 🎤
 /// lives at the far right — right where Siri used to be.
+///
+/// Prompts carry the asking session's tty, so answers are routed to that
+/// pane (via KeyRouter) even when several Claude sessions share a window.
 final class TouchBarController: NSObject, NSTouchBarDelegate {
+    /// Everything we know about who is asking, so the answer can find
+    /// its way home and the label can say which project wants attention.
+    struct Prompt: Equatable {
+        let sessionId: String
+        let message: String
+        let tty: String?
+        let project: String?
+    }
+
     enum Mode: Equatable {
         case idle
-        case permission(message: String)
-        case question(PlanQuestion)
+        case permission(Prompt)
+        case question(PlanQuestion, Prompt)
     }
 
     private let config: Config
     private let usageTracker: UsageTracker
+    private let voiceInput = VoiceInput()
     private var presentedBar: NSTouchBar?
     private var mode: Mode = .idle
     private var usageLabel: NSTextField?
     private var usageBarsView: UsageBarsView?
+    private var lastBarsSnapshot: UsageHistory.Snapshot?
+    private var micButton: NSButton?
+
+    /// Called after the user answers a prompt, so the owner can advance
+    /// to the next queued one.
+    var onPromptHandled: ((String) -> Void)?
 
     /// Which options the user has tapped for the current question. Our
     /// best-effort mirror of the terminal UI — we can't read it back.
@@ -36,10 +55,16 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         usageTracker.onUpdate = { [weak self] in
             self?.usageLabel?.stringValue = usageTracker.summary
         }
+        voiceInput.onStateChange = { [weak self] listening in
+            self?.micButton?.title = listening ? "⏹" : "🎤"
+        }
     }
 
-    func updateUsageBars(fiveHour: Double, weekly: Double) {
-        usageBarsView?.setFractions(fiveHour: fiveHour, weekly: weekly)
+    func updateUsageBars(_ snapshot: UsageHistory.Snapshot) {
+        lastBarsSnapshot = snapshot
+        usageBarsView?.update(fiveHour: snapshot.fiveHourFraction,
+                              fiveHourRemaining: snapshot.fiveHourRemaining,
+                              weekly: snapshot.weeklyFraction)
     }
 
     // MARK: - Presenting
@@ -87,6 +112,24 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         }
     }
 
+    /// The session whose prompt is on screen, if any.
+    private var currentPrompt: Prompt? {
+        switch mode {
+        case .idle: return nil
+        case .permission(let prompt): return prompt
+        case .question(_, let prompt): return prompt
+        }
+    }
+
+    /// "myproject: Claude needs your permission…" beats guessing which
+    /// of your panes is talking.
+    private func promptLabel(_ text: String) -> String {
+        if let project = currentPrompt?.project, !project.isEmpty {
+            return "\(project): \(text)"
+        }
+        return text
+    }
+
     // MARK: - NSTouchBarDelegate
 
     func touchBar(_ touchBar: NSTouchBar,
@@ -126,7 +169,12 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
 
         case .usageBars:
             let item = NSCustomTouchBarItem(identifier: identifier)
-            let view = UsageBarsView(frame: NSRect(x: 0, y: 0, width: 116, height: 30))
+            let view = UsageBarsView(frame: NSRect(x: 0, y: 0, width: 158, height: 30))
+            if let snapshot = lastBarsSnapshot {
+                view.update(fiveHour: snapshot.fiveHourFraction,
+                            fiveHourRemaining: snapshot.fiveHourRemaining,
+                            weekly: snapshot.weeklyFraction)
+            }
             usageBarsView = view
             item.view = view
             return item
@@ -135,12 +183,15 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             return button(identifier, title: "⚡ skip perms", action: #selector(startSkipPermissionsSession))
 
         case .voice:
-            return button(identifier, title: "🎤", action: #selector(startVoiceMode))
+            let item = button(identifier, title: voiceInput.isListening ? "⏹" : "🎤",
+                              action: #selector(toggleVoice))
+            micButton = item.view as? NSButton
+            return item
 
         case .questionText:
-            guard case let .question(question) = mode else { return nil }
+            guard case let .question(question, _) = mode else { return nil }
             let item = NSCustomTouchBarItem(identifier: identifier)
-            let label = NSTextField(labelWithString: question.text)
+            let label = NSTextField(labelWithString: promptLabel(question.text))
             label.lineBreakMode = .byTruncatingTail
             label.font = .systemFont(ofSize: 13)
             label.preferredMaxLayoutWidth = 320
@@ -148,7 +199,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             return item
 
         case .questionOptions:
-            guard case let .question(question) = mode else { return nil }
+            guard case let .question(question, _) = mode else { return nil }
             let item = NSCustomTouchBarItem(identifier: identifier)
             let stack = NSStackView()
             stack.orientation = .horizontal
@@ -171,9 +222,9 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             return item
 
         case .permissionMessage:
-            guard case let .permission(message) = mode else { return nil }
+            guard case let .permission(prompt) = mode else { return nil }
             let item = NSCustomTouchBarItem(identifier: identifier)
-            let label = NSTextField(labelWithString: message)
+            let label = NSTextField(labelWithString: promptLabel(prompt.message))
             label.lineBreakMode = .byTruncatingTail
             label.font = .systemFont(ofSize: 13)
             item.view = label
@@ -208,11 +259,11 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     }
 
     // MARK: - Button actions
-    // Claude Code's prompts are keyboard-driven, so each button just presses
-    // the matching key in the frontmost terminal.
+    // Claude Code's prompts are keyboard-driven; KeyRouter makes sure the
+    // keys land in the pane that asked, not just whatever is focused.
 
     @objc private func pressEscape() {
-        KeySender.tap(KeySender.escape)
+        KeyRouter.sendToFrontmost(.escape)
     }
 
     @objc private func runSkill(_ sender: NSButton) {
@@ -225,18 +276,18 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         KeySender.type("claude --dangerously-skip-permissions")
     }
 
-    @objc private func startVoiceMode() {
-        KeySender.startDictation(keyCode: CGKeyCode(config.voiceKeyCode))
+    @objc private func toggleVoice() {
+        voiceInput.toggle()
     }
 
-    /// Tapping an option presses its number in the terminal. Claude Code
+    /// Tapping an option presses its number in the asking pane. Claude Code
     /// toggles multi-select options on repeat presses, so we mirror that:
     /// single-select keeps one highlighted, multi-select toggles.
     @objc private func tapOption(_ sender: NSButton) {
         let index = sender.tag
-        KeySender.type("\(index + 1)")
+        KeyRouter.send(.text("\(index + 1)"), toTTY: currentPrompt?.tty)
 
-        if case let .question(question) = mode, question.multiSelect {
+        if case let .question(question, _) = mode, question.multiSelect {
             if selectedOptions.contains(index) {
                 selectedOptions.remove(index)
             } else {
@@ -253,23 +304,29 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     }
 
     @objc private func submitAnswer() {
-        KeySender.tap(KeySender.returnKey)
-        show(.idle)
+        answer(.enter)
     }
 
     @objc private func allowOnce() {
-        KeySender.type("1")
-        show(.idle)
+        answer(.text("1"))
     }
 
     @objc private func alwaysAllow() {
-        KeySender.type("2")
-        show(.idle)
+        answer(.text("2"))
     }
 
     @objc private func reject() {
-        KeySender.tap(KeySender.escape)
-        show(.idle)
+        answer(.escape)
+    }
+
+    private func answer(_ key: KeyRouter.Key) {
+        let prompt = currentPrompt
+        KeyRouter.send(key, toTTY: prompt?.tty)
+        if let prompt = prompt {
+            onPromptHandled?(prompt.sessionId)
+        } else {
+            show(.idle)
+        }
     }
 }
 

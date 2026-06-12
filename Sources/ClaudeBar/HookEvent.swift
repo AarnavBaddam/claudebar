@@ -16,6 +16,9 @@ struct HookEvent: Decodable {
     let toolName: String?
     /// "plan", "default", "acceptEdits", … (newer Claude Code versions).
     let permissionMode: String?
+    /// Injected by claudebar-relay.sh: the terminal device the session
+    /// lives on (e.g. "/dev/ttys003"), so answers reach the right pane.
+    let claudebarTty: String?
 
     enum CodingKeys: String, CodingKey {
         case hookEventName = "hook_event_name"
@@ -25,6 +28,7 @@ struct HookEvent: Decodable {
         case message
         case toolName = "tool_name"
         case permissionMode = "permission_mode"
+        case claudebarTty = "claudebar_tty"
     }
 
     var isPermissionRequest: Bool {
