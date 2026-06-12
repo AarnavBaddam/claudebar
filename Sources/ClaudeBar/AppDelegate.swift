@@ -76,6 +76,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let frontmost = NSWorkspace.shared.frontmostApplication {
             terminalIsFrontmost = isTerminal(frontmost)
         }
+
+        // Sessions that were already running never get to introduce
+        // themselves via SessionStart — go find them. And every couple of
+        // minutes, drop sessions whose terminal has quietly gone away.
+        discoverExistingSessions()
+        Timer.scheduledTimer(withTimeInterval: 120, repeats: true) { [weak self] _ in
+            self?.pruneDeadSessions()
+        }
+    }
+
+    private func discoverExistingSessions() {
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let found = SessionDiscovery.discover()
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                for session in found where self.sessions[session.sessionId] == nil {
+                    self.sessions[session.sessionId] = Session(tty: session.tty,
+                                                               cwd: session.cwd,
+                                                               transcriptPath: session.transcriptPath)
+                    self.usageTracker.watch(sessionId: session.sessionId,
+                                            transcriptPath: session.transcriptPath)
+                }
+                self.refreshTouchBar()
+            }
+        }
+    }
+
+    private func pruneDeadSessions() {
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let live = SessionDiscovery.liveTTYs()
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                // Only tty-backed sessions can be checked this way; the
+                // desktop app's sessions rely on SessionEnd as before.
+                let dead = self.sessions.filter { $0.value.tty != nil && !live.contains($0.value.tty!) }
+                for (id, _) in dead {
+                    self.sessions.removeValue(forKey: id)
+                    self.usageTracker.unwatch(sessionId: id)
+                    self.pendingPrompts.removeAll { $0.sessionId == id }
+                }
+                if !dead.isEmpty {
+                    self.refreshTouchBar()
+                }
+            }
+        }
     }
 
     // MARK: - Hook events
