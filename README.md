@@ -65,7 +65,7 @@ goes back to normal.
 ## Install
 
 ```sh
-git clone https://github.com/YOURNAME/claudebar
+git clone https://github.com/TouchMyBar/claudebar
 cd claudebar
 make install
 ```
