@@ -38,6 +38,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// answering (or the session moving on) advances the queue.
     private var pendingPrompts: [PendingPrompt] = []
     private var terminalIsFrontmost = false
+    /// Sessions currently mid-turn — drives the glyph's working/idle state.
+    private var workingSessions: Set<String> = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setUpMenuBarItem()
@@ -52,6 +54,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         touchBarController.onPromptHandled = { [weak self] sessionId in
             self?.popPrompt(forSession: sessionId)
+        }
+
+        // An interrupt ends the turn without a Stop hook, so the glyph would
+        // otherwise stay lit forever. A bare esc doesn't say which session it
+        // hit; clearing all just means the light re-arms on the next tool use.
+        touchBarController.onInterrupt = { [weak self] sessionId in
+            if let id = sessionId {
+                self?.workingSessions.remove(id)
+            } else {
+                self?.workingSessions.removeAll()
+            }
+            self?.refreshTouchBar()
         }
 
         try? FileManager.default.createDirectory(at: Config.directory,
@@ -115,6 +129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self.sessions.removeValue(forKey: id)
                     self.usageTracker.unwatch(sessionId: id)
                     self.pendingPrompts.removeAll { $0.sessionId == id }
+                    self.workingSessions.remove(id)
                 }
                 if !dead.isEmpty {
                     self.refreshTouchBar()
@@ -151,6 +166,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 sessions.removeValue(forKey: id)
                 usageTracker.unwatch(sessionId: id)
                 pendingPrompts.removeAll { $0.sessionId == id }
+                workingSessions.remove(id)
             }
 
         case "Notification":
@@ -159,6 +175,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
 
         case "PreToolUse":
+            if let id = event.sessionId {
+                workingSessions.insert(id)
+            }
             // Claude is asking the user something. Only surface buttons in
             // plan mode, as the options there are stable multiple-choice.
             // (Older Claude Code versions don't send permission_mode; give
@@ -175,11 +194,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 pendingPrompts.removeAll { $0.sessionId == id && $0.question != nil }
             }
 
-        case "Stop", "UserPromptSubmit":
-            // That session finished its turn / got its answer — whatever it
-            // was asking is moot now. Other sessions' prompts stay queued.
+        case "Stop":
+            // That session finished its turn — whatever it was asking is
+            // moot now. Other sessions' prompts stay queued.
             if let id = event.sessionId {
                 pendingPrompts.removeAll { $0.sessionId == id }
+                workingSessions.remove(id)
+            }
+
+        case "UserPromptSubmit":
+            // The session got its answer and is off working again.
+            if let id = event.sessionId {
+                pendingPrompts.removeAll { $0.sessionId == id }
+                workingSessions.insert(id)
             }
 
         default:
@@ -223,6 +250,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - Touch Bar state
 
     private func refreshTouchBar() {
+        touchBarController.setWorking(!workingSessions.isEmpty)
         let claudeMode = !sessions.isEmpty && terminalIsFrontmost
         guard claudeMode else {
             touchBarController.dismiss()

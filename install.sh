@@ -31,7 +31,8 @@ if [ ! -f "$CLAUDEBAR_DIR/config.json" ]; then
   echo "Writing starter config to $CLAUDEBAR_DIR/config.json"
   cat > "$CLAUDEBAR_DIR/config.json" <<'EOF'
 {
-  "skills": ["/code-review", "/simplify", "/init"],
+  "prompts": ["ultrathink", "ultracode"],
+  "skills": ["/code-review", "/simplify"],
   "showUsage": true,
   "offerSkipPermissions": true
 }

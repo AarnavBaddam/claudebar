@@ -3,8 +3,14 @@ import Foundation
 /// User-editable settings, loaded from ~/.claudebar/config.json.
 /// Everything has a sensible default so the file is optional.
 struct Config: Decodable {
-    /// Slash commands (or any text) to expose as one-tap shortcut buttons.
-    var skills: [String] = ["/code-review", "/simplify", "/init"]
+    /// Prompt keywords inserted into your input (no Return pressed) so you
+    /// can combine them with your own prompt text. Shown as coral "+"
+    /// buttons; taps chain: "+ ultrathink" "+ ultracode" then type away.
+    var prompts: [String] = ["ultrathink", "ultracode"]
+
+    /// Slash commands to expose as one-tap buttons. These type the command
+    /// and press Return — they run immediately.
+    var skills: [String] = ["/code-review", "/simplify"]
 
     /// Apps that count as "a terminal running Claude Code". The Touch Bar
     /// only takes over while one of these is frontmost.
@@ -63,7 +69,7 @@ struct Config: Decodable {
 
     // Let people omit keys they don't care about in config.json.
     private enum CodingKeys: String, CodingKey {
-        case skills, terminalBundleIDs, showUsage, offerSkipPermissions
+        case prompts, skills, terminalBundleIDs, showUsage, offerSkipPermissions
         case showUsageBars, fiveHourTokenBudget, weeklyTokenBudget
         case showVoiceButton
     }
@@ -73,6 +79,7 @@ struct Config: Decodable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let defaults = Config()
+        prompts = try c.decodeIfPresent([String].self, forKey: .prompts) ?? defaults.prompts
         skills = try c.decodeIfPresent([String].self, forKey: .skills) ?? defaults.skills
         terminalBundleIDs = try c.decodeIfPresent([String].self, forKey: .terminalBundleIDs) ?? defaults.terminalBundleIDs
         showUsage = try c.decodeIfPresent(Bool.self, forKey: .showUsage) ?? defaults.showUsage

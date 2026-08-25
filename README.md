@@ -6,11 +6,15 @@ When a Claude Code session is running in your terminal, the Touch Bar
 switches into *Claude mode*:
 
 ```
-┌─────┬────┬───────────────┬──────────┬─────────────────────────────────────┐
-│ esc │ ✳  │ ▲ 41k ▼ 2.3k  │ 5h ▓▓░░  │  /code-review  /simplify   ⚡   🎤  │
-│     │    │               │ 7d ▓░░░  │                                     │
-└─────┴────┴───────────────┴──────────┴─────────────────────────────────────┘
+┌─────┬────┬───────────────┬──────────┬────────────────────────────────────────────────────────────────┐
+│ esc │ ✳  │ ▲ 41k ▼ 2.3k  │ 5h ▓▓░░  │  + ultrathink  + ultracode   /code-review  /simplify   ⚡   🎙  │
+│     │    │               │ 7d ▓░░░  │                                                                │
+└─────┴────┴───────────────┴──────────┴────────────────────────────────────────────────────────────────┘
 ```
+
+Two families of buttons, one rule: **`+` adds to your prompt** (pastes the
+keyword, coral, no Return — tap, tap, then type), **`/` runs a command**
+(types it and presses Return).
 
 When Claude asks for permission, the bar becomes the answer:
 
@@ -50,19 +54,23 @@ goes back to normal.
   go to the pane that asked (tmux panes get `send-keys` directly; iTerm2
   and Terminal splits are selected first). Labels show which project is
   asking.
+- **Prompt keywords** — coral `+` buttons paste `ultrathink` /
+  `ultracode` into your input *without* submitting, so you tap-tap-type:
+  `ultrathink ultracode fix the auth bug`. Configurable.
 - **Skill shortcuts** — your most-used slash commands as buttons.
   Configure them in `~/.claudebar/config.json`.
 - **Live usage** — `ctx` (current context size of the active session,
   compare with `/context`) and `out` (tokens generated across open
   sessions), straight from the session transcripts.
-- **`⚡ skip perms`** — types `claude --dangerously-skip-permissions` for
+- **`⚡`** — types `claude --dangerously-skip-permissions` for
   you (without pressing Return — that part is on you, deliberately).
 - **esc never leaves** — it's the only Esc this keyboard has, so it's
   always the leftmost button.
 - **Works with the Claude desktop app too** — `com.anthropic.claudefordesktop`
   is in the default app list alongside the usual terminals.
-- **A tiny Claude** — the ✳ starburst breathes on the bar while Claude
-  works. That's the easter egg. Hi.
+- **A tiny Claude** — the ✳ starburst breathes while Claude is working
+  and dims when everything is idle, so it doubles as an "is it still
+  going?" light. That's the easter egg. Hi.
 
 ## Requirements
 
@@ -126,7 +134,8 @@ runtime and ClaudeBar simply does nothing if they ever disappear.
 
 ```json
 {
-  "skills": ["/code-review", "/simplify", "/init"],
+  "prompts": ["ultrathink", "ultracode"],
+  "skills": ["/code-review", "/simplify"],
   "showUsage": true,
   "showUsageBars": true,
   "fiveHourTokenBudget": 4000000,
@@ -139,6 +148,13 @@ runtime and ClaudeBar simply does nothing if they ever disappear.
 
 Restart ClaudeBar after editing (menu bar ✳ → Quit, then reopen).
 
+- **`prompts`** are paste buttons: tapping types the keyword plus a
+  trailing space into your input, never pressing Return. `"prompts": []`
+  hides the group. **`skills`** type the command and press Return —
+  they run immediately.
+- **Upgrading from v1**: existing configs keep working unchanged. Two
+  new paste buttons appear by default — set `"prompts": []` if you
+  don't want them.
 - **Token budgets**: Anthropic doesn't publish the real rate-limit math,
   so the bars measure against these budgets. Run `/usage` in Claude Code,
   compare, and tune until 100% means 100%. Mind that the bars only see
@@ -162,6 +178,12 @@ Restart ClaudeBar after editing (menu bar ✳ → Quit, then reopen).
 - The 🎤 asks for Microphone and Speech Recognition permissions on first
   use. Pane selection in iTerm2/Terminal asks for the Automation
   permission; declining it just means answers go to the focused pane.
+- Paste and skill buttons type into the **frontmost app** at the cursor —
+  if a plain shell (not Claude) is focused, the text lands in the shell.
+- If a permission prompt interrupts a dictation, the recording is
+  cancelled (rather than typed into whatever happens to be focused).
+- Roughly 5–6 buttons fit comfortably at the bar's width — beyond that,
+  trailing items compress or clip.
 
 ## Uninstall
 

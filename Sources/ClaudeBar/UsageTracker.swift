@@ -18,39 +18,50 @@ final class UsageTracker {
         var lastActivity = Date.distantPast
     }
 
+    /// Confined to `queue` — the first read of a transcript parses the
+    /// whole file (multi-MB for long sessions), which used to happen on
+    /// the main thread at launch.
     private var watches: [String: Watch] = [:] // session id → watch
+    private let queue = DispatchQueue(label: "claudebar.usage-tracker", qos: .utility)
+
+    // Main-thread state. `watchedIds` mirrors the watch set so the timer
+    // lifecycle never has to peek across the queue.
+    private var watchedIds: Set<String> = []
     private var timer: Timer?
+    private(set) var summary = ""
 
     var onUpdate: (() -> Void)?
 
-    var summary: String {
-        guard !watches.isEmpty else { return "" }
-        let current = watches.values.max { $0.lastActivity < $1.lastActivity }
-        let out = watches.values.reduce(0) { $0 + $1.outputTokens }
-        return "ctx \(Self.compact(current?.contextTokens ?? 0)) · out \(Self.compact(out))"
-    }
-
     func watch(sessionId: String, transcriptPath: String) {
-        if watches[sessionId] == nil {
-            watches[sessionId] = Watch(transcriptPath: transcriptPath)
-        }
+        watchedIds.insert(sessionId)
         if timer == nil {
             timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
-                self?.poll()
+                self?.queue.async { self?.poll() }
             }
         }
-        poll()
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            if self.watches[sessionId] == nil {
+                self.watches[sessionId] = Watch(transcriptPath: transcriptPath)
+            }
+            self.poll()
+        }
     }
 
     func unwatch(sessionId: String) {
-        watches.removeValue(forKey: sessionId)
-        if watches.isEmpty {
+        watchedIds.remove(sessionId)
+        if watchedIds.isEmpty {
             timer?.invalidate()
             timer = nil
         }
-        onUpdate?()
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            self.watches.removeValue(forKey: sessionId)
+            self.publishSummary()
+        }
     }
 
+    /// Runs on `queue`.
     private func poll() {
         var changed = false
         for (id, watch) in watches {
@@ -82,7 +93,20 @@ final class UsageTracker {
             watches[id] = w
         }
         if changed {
-            onUpdate?()
+            publishSummary()
+        }
+    }
+
+    /// Runs on `queue`: snapshot the summary string, hand it to the main
+    /// thread. Callers only ever touch `summary` there.
+    private func publishSummary() {
+        let current = watches.values.max { $0.lastActivity < $1.lastActivity }
+        let out = watches.values.reduce(0) { $0 + $1.outputTokens }
+        let text = watches.isEmpty
+            ? "" : "ctx \(Self.compact(current?.contextTokens ?? 0)) · out \(Self.compact(out))"
+        DispatchQueue.main.async { [weak self] in
+            self?.summary = text
+            self?.onUpdate?()
         }
     }
 

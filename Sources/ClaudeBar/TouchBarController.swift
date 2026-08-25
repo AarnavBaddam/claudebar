@@ -2,7 +2,7 @@ import AppKit
 
 /// Owns what's on the Touch Bar. Three layouts:
 ///
-///   idle:        [esc] [✳] [usage] [bars]     [skills…] [⚡] [🎤]
+///   idle:        [esc] [✳] [usage] [bars]     [+prompts…] [/skills…] [⚡] [🎤]
 ///   permission:  [esc] [✳] [project: message]  [Allow Once] [Always Allow] [Reject]
 ///   question:    [esc] [✳] [project: question?]  [1 …] [2 …] [3 …] [4 …] [⏎]
 ///
@@ -29,6 +29,13 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         case question(PlanQuestion, Prompt)
     }
 
+    /// Anthropic's signature coral, and the two bezel shades. `systemBezel`
+    /// matches the native Touch Bar button color — NSColor.darkGray renders
+    /// visibly lighter and is the quickest way to look like a hobby app.
+    private static let coral = NSColor(srgbRed: 0.85, green: 0.47, blue: 0.34, alpha: 1)
+    private static let coralBezel = NSColor(srgbRed: 0.29, green: 0.17, blue: 0.13, alpha: 1)
+    private static let systemBezel = NSColor(white: 0.216, alpha: 1)
+
     private let config: Config
     private let usageTracker: UsageTracker
     private let voiceInput = VoiceInput()
@@ -38,10 +45,17 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     private var usageBarsView: UsageBarsView?
     private var lastBarsSnapshot: UsageHistory.Snapshot?
     private var micButton: NSButton?
+    private weak var glyphView: ClaudeGlyphView?
+    private var isWorking = false
 
     /// Called after the user answers a prompt, so the owner can advance
     /// to the next queued one.
     var onPromptHandled: ((String) -> Void)?
+
+    /// Called when the user interrupts from the bar (Reject, or esc).
+    /// Claude Code's Stop hook doesn't fire for interrupts, so this is the
+    /// only signal that a turn just ended. nil means "whoever is in front".
+    var onInterrupt: ((String?) -> Void)?
 
     /// Which options the user has tapped for the current question. Our
     /// best-effort mirror of the terminal UI — we can't read it back.
@@ -56,8 +70,16 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             self?.usageLabel?.stringValue = usageTracker.summary
         }
         voiceInput.onStateChange = { [weak self] listening in
-            self?.micButton?.title = listening ? "⏹" : "🎤"
+            self?.micButton?.image = Self.micImage(listening: listening)
+            self?.micButton?.bezelColor = listening ? Self.coral : nil
         }
+    }
+
+    /// The glyph doubles as a status light: breathing while any session
+    /// is working, dim and still otherwise.
+    func setWorking(_ working: Bool) {
+        isWorking = working
+        glyphView?.isWorking = working
     }
 
     func updateUsageBars(_ snapshot: UsageHistory.Snapshot) {
@@ -73,6 +95,12 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         // Re-presenting an identical bar makes it flicker; skip if unchanged.
         if presentedBar != nil && mode == self.mode { return }
         self.mode = mode
+        // A prompt arriving mid-dictation rebuilds the bar without the ⏹
+        // button — cancel rather than leave a hot mic with no way to stop.
+        // Also covers a tap still waiting on the authorization callback.
+        if mode != .idle {
+            voiceInput.cancel()
+        }
         dismiss()
 
         let bar = NSTouchBar()
@@ -83,8 +111,15 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             if config.showUsage { ids.append(.usage) }
             if config.showUsageBars { ids.append(.usageBars) }
             ids.append(.flexibleSpace)
-            ids.append(.skills)
-            if config.offerSkipPermissions { ids.append(.skipPermissions) }
+            if !config.prompts.isEmpty { ids.append(.prompts) }
+            if !config.skills.isEmpty {
+                if !config.prompts.isEmpty { ids.append(.fixedSpaceSmall) }
+                ids.append(.skills)
+            }
+            if config.offerSkipPermissions {
+                ids.append(.fixedSpaceSmall)
+                ids.append(.skipPermissions)
+            }
             if config.showVoiceButton { ids.append(.voice) }
             bar.defaultItemIdentifiers = ids
         case .permission:
@@ -121,13 +156,31 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         }
     }
 
-    /// "myproject: Claude needs your permission…" beats guessing which
-    /// of your panes is talking.
-    private func promptLabel(_ text: String) -> String {
+    /// "myproject: Claude needs your permission…" beats guessing which of
+    /// your panes is talking — the project name gets the coral highlight.
+    /// Width-capped and compressible so a long Bash command line can't
+    /// shove the answer buttons off the bar.
+    private func promptTextField(_ text: String) -> NSTextField {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
+        let composed = NSMutableAttributedString()
         if let project = currentPrompt?.project, !project.isEmpty {
-            return "\(project): \(text)"
+            composed.append(NSAttributedString(string: "\(project): ", attributes: [
+                .font: NSFont.systemFont(ofSize: 13, weight: .medium),
+                .foregroundColor: Self.coral,
+                .paragraphStyle: paragraph,
+            ]))
         }
-        return text
+        composed.append(NSAttributedString(string: text, attributes: [
+            .font: NSFont.systemFont(ofSize: 13),
+            .foregroundColor: NSColor.labelColor,
+            .paragraphStyle: paragraph,
+        ]))
+        let label = NSTextField(labelWithAttributedString: composed)
+        label.lineBreakMode = .byTruncatingTail
+        label.widthAnchor.constraint(lessThanOrEqualToConstant: 420).isActive = true
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return label
     }
 
     // MARK: - NSTouchBarDelegate
@@ -137,11 +190,20 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         switch identifier {
         case .escKey:
             // The one key everyone still needs. Sends a real Escape keypress.
-            return button(identifier, title: "esc", action: #selector(pressEscape))
+            let item = button(identifier, title: "esc", action: #selector(pressEscape))
+            if let b = item.view as? NSButton {
+                b.bezelColor = Self.systemBezel
+                // Match the system esc key's footprint.
+                b.widthAnchor.constraint(equalToConstant: 64).isActive = true
+            }
+            return item
 
         case .claudeGlyph:
             let item = NSCustomTouchBarItem(identifier: identifier)
-            item.view = ClaudeGlyphView(frame: NSRect(x: 0, y: 0, width: 30, height: 30))
+            let view = ClaudeGlyphView(frame: NSRect(x: 0, y: 0, width: 30, height: 30))
+            view.isWorking = isWorking
+            glyphView = view
+            item.view = view
             return item
 
         case .usage:
@@ -153,15 +215,31 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             item.view = label
             return item
 
-        case .skills:
-            // One button per configured skill, side by side.
+        case .prompts:
+            // Coral "+" buttons: paste a prompt keyword, never press Return.
             let item = NSCustomTouchBarItem(identifier: identifier)
             let stack = NSStackView()
             stack.orientation = .horizontal
-            stack.spacing = 8
+            stack.spacing = 6
+            for (index, keyword) in config.prompts.enumerated() {
+                let b = NSButton(title: "+ \(keyword)", target: self, action: #selector(insertPrompt(_:)))
+                b.tag = index // index, not title — titles are display-only
+                style(b, color: Self.coral, bezel: Self.coralBezel)
+                stack.addArrangedSubview(b)
+            }
+            item.view = stack
+            return item
+
+        case .skills:
+            // One button per configured skill, side by side. The leading
+            // "/" in the title is the affordance: these run immediately.
+            let item = NSCustomTouchBarItem(identifier: identifier)
+            let stack = NSStackView()
+            stack.orientation = .horizontal
+            stack.spacing = 6
             for skill in config.skills {
                 let b = NSButton(title: skill, target: self, action: #selector(runSkill(_:)))
-                b.bezelColor = NSColor.darkGray
+                style(b, color: .white, bezel: Self.systemBezel)
                 stack.addArrangedSubview(b)
             }
             item.view = stack
@@ -180,22 +258,23 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             return item
 
         case .skipPermissions:
-            return button(identifier, title: "⚡ skip perms", action: #selector(startSkipPermissionsSession))
+            let item = button(identifier, title: "⚡", action: #selector(startSkipPermissionsSession))
+            (item.view as? NSButton)?.bezelColor = Self.systemBezel
+            return item
 
         case .voice:
-            let item = button(identifier, title: voiceInput.isListening ? "⏹" : "🎤",
-                              action: #selector(toggleVoice))
-            micButton = item.view as? NSButton
+            let item = NSCustomTouchBarItem(identifier: identifier)
+            let b = NSButton(image: Self.micImage(listening: voiceInput.isListening) ?? NSImage(),
+                             target: self, action: #selector(toggleVoice))
+            b.bezelColor = voiceInput.isListening ? Self.coral : nil
+            micButton = b
+            item.view = b
             return item
 
         case .questionText:
             guard case let .question(question, _) = mode else { return nil }
             let item = NSCustomTouchBarItem(identifier: identifier)
-            let label = NSTextField(labelWithString: promptLabel(question.text))
-            label.lineBreakMode = .byTruncatingTail
-            label.font = .systemFont(ofSize: 13)
-            label.preferredMaxLayoutWidth = 320
-            item.view = label
+            item.view = promptTextField(question.text)
             return item
 
         case .questionOptions:
@@ -209,7 +288,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
                 let title = "\(index + 1) · \(Self.shorten(label))"
                 let b = NSButton(title: title, target: self, action: #selector(tapOption(_:)))
                 b.tag = index
-                b.bezelColor = NSColor.darkGray
+                style(b, color: .white, bezel: Self.systemBezel)
                 stack.addArrangedSubview(b)
                 optionButtons.append(b)
             }
@@ -224,17 +303,18 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         case .permissionMessage:
             guard case let .permission(prompt) = mode else { return nil }
             let item = NSCustomTouchBarItem(identifier: identifier)
-            let label = NSTextField(labelWithString: promptLabel(prompt.message))
-            label.lineBreakMode = .byTruncatingTail
-            label.font = .systemFont(ofSize: 13)
-            item.view = label
+            item.view = promptTextField(prompt.message)
             return item
 
         case .allowOnce:
-            return button(identifier, title: "Allow Once", action: #selector(allowOnce))
+            let item = button(identifier, title: "Allow Once", action: #selector(allowOnce))
+            (item.view as? NSButton)?.bezelColor = Self.systemBezel
+            return item
 
         case .alwaysAllow:
-            return button(identifier, title: "Always Allow", action: #selector(alwaysAllow))
+            let item = button(identifier, title: "Always Allow", action: #selector(alwaysAllow))
+            (item.view as? NSButton)?.bezelColor = Self.systemBezel
+            return item
 
         case .reject:
             let item = button(identifier, title: "Reject", action: #selector(reject))
@@ -253,6 +333,24 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         return item
     }
 
+    /// 13pt medium instead of the 15pt default — buttons drop ~15% width
+    /// and the bar stops feeling cramped.
+    private func style(_ button: NSButton, color: NSColor, bezel: NSColor) {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        button.attributedTitle = NSAttributedString(string: button.title, attributes: [
+            .font: NSFont.systemFont(ofSize: 13, weight: .medium),
+            .foregroundColor: color,
+            .paragraphStyle: paragraph,
+        ])
+        button.bezelColor = bezel
+    }
+
+    private static func micImage(listening: Bool) -> NSImage? {
+        NSImage(systemSymbolName: listening ? "stop.fill" : "mic.fill",
+                accessibilityDescription: listening ? "Stop dictation" : "Dictate")
+    }
+
     /// Touch Bar real estate is precious — keep option labels short.
     private static func shorten(_ label: String, to limit: Int = 14) -> String {
         label.count <= limit ? label : String(label.prefix(limit - 1)) + "…"
@@ -263,11 +361,24 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     // keys land in the pane that asked, not just whatever is focused.
 
     @objc private func pressEscape() {
+        onInterrupt?(nil)
         KeyRouter.sendToFrontmost(.escape)
     }
 
     @objc private func runSkill(_ sender: NSButton) {
         KeySender.type(sender.title, pressReturn: true)
+    }
+
+    /// Paste a prompt keyword into whatever you're typing — trailing space,
+    /// no Return, so taps chain: "ultrathink ultracode fix the auth bug".
+    @objc private func insertPrompt(_ sender: NSButton) {
+        KeySender.type(config.prompts[sender.tag] + " ")
+        // Flash white-on-coral: coral text on a coral bezel would vanish.
+        style(sender, color: .white, bezel: Self.coral)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self, weak sender] in
+            guard let self = self, let sender = sender else { return }
+            self.style(sender, color: Self.coral, bezel: Self.coralBezel)
+        }
     }
 
     @objc private func startSkipPermissionsSession() {
@@ -297,9 +408,8 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             selectedOptions = [index]
         }
 
-        let coral = NSColor(srgbRed: 0.85, green: 0.47, blue: 0.34, alpha: 1)
         for button in optionButtons {
-            button.bezelColor = selectedOptions.contains(button.tag) ? coral : NSColor.darkGray
+            button.bezelColor = selectedOptions.contains(button.tag) ? Self.coral : Self.systemBezel
         }
     }
 
@@ -316,6 +426,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     }
 
     @objc private func reject() {
+        onInterrupt?(currentPrompt?.sessionId)
         answer(.escape)
     }
 
@@ -334,6 +445,7 @@ private extension NSTouchBarItem.Identifier {
     static let escKey = Self("dev.claudebar.esc")
     static let claudeGlyph = Self("dev.claudebar.glyph")
     static let usage = Self("dev.claudebar.usage")
+    static let prompts = Self("dev.claudebar.prompts")
     static let skills = Self("dev.claudebar.skills")
     static let skipPermissions = Self("dev.claudebar.skip-permissions")
     static let usageBars = Self("dev.claudebar.usage-bars")
