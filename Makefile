@@ -3,7 +3,7 @@ BUNDLE = build/$(APP).app
 BINARY = build/$(APP)
 SOURCES = $(wildcard Sources/ClaudeBar/*.swift)
 
-.PHONY: all build bundle install clean
+.PHONY: all build bundle install clean check
 
 all: bundle
 
@@ -26,6 +26,15 @@ bundle: build
 
 install: bundle
 	./install.sh
+
+# Self-checks for the pure logic (limits parsing, time formatting).
+check:
+	mkdir -p build
+	swiftc Tests/main.swift Sources/ClaudeBar/Limits.swift Sources/ClaudeBar/TouchBarController.swift \
+		Sources/ClaudeBar/PetView.swift Sources/ClaudeBar/ClaudeLogo.swift Sources/ClaudeBar/Config.swift \
+		Sources/ClaudeBar/UsageTracker.swift Sources/ClaudeBar/KeySender.swift \
+		Sources/ClaudeBar/SystemModalTouchBar.swift -o build/check
+	./build/check
 
 clean:
 	rm -rf .build build

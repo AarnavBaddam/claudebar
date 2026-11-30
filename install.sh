@@ -24,14 +24,14 @@ rm -rf "$APP_DEST"
 cp -R "$APP_SRC" "$APP_DEST"
 
 echo "Installing hook relay to $CLAUDEBAR_DIR"
-cp hooks/claudebar-relay.sh "$CLAUDEBAR_DIR/"
-chmod +x "$CLAUDEBAR_DIR/claudebar-relay.sh"
+cp hooks/claudebar-relay.sh hooks/claudebar-board.sh hooks/claudebar-board.ts "$CLAUDEBAR_DIR/"
+chmod +x "$CLAUDEBAR_DIR/claudebar-relay.sh" "$CLAUDEBAR_DIR/claudebar-board.sh"
 
 if [ ! -f "$CLAUDEBAR_DIR/config.json" ]; then
   echo "Writing starter config to $CLAUDEBAR_DIR/config.json"
   cat > "$CLAUDEBAR_DIR/config.json" <<'EOF'
 {
-  "skills": ["/code-review", "/simplify", "/init"],
+  "skills": ["/ponytail-audit"],
   "showUsage": true,
   "offerSkipPermissions": true
 }
@@ -74,5 +74,6 @@ echo
 echo "First-run checklist:"
 echo "  • macOS will ask for Accessibility access (needed to press keys"
 echo "    in your terminal) — approve it in System Settings."
-echo "  • Start a 'claude' session in your terminal; the Touch Bar"
-echo "    switches to Claude mode automatically."
+echo "  • The Claude pet now lives next to your Control Strip. Tap it"
+echo "    to open the full Claude bar; typing 'claude' opens it too."
+echo "  • Allow notifications so you hear when Claude finishes."

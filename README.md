@@ -2,14 +2,21 @@
 
 **Claude Code on your MacBook's Touch Bar.**
 
-When a Claude Code session is running in your terminal, the Touch Bar
-switches into *Claude mode*:
+A Claude pet (the real Claude spark) lives permanently next to your
+Control Strip, over every app. It breathes while idle, spins while Claude
+works, wiggles when Claude needs you, and hops with a green badge when
+Claude finishes.
+
+Tap the pet, or type `claude` in your terminal, and the Claude bar takes
+over the whole Touch Bar:
 
 ```
-┌─────┬────┬───────────────┬────────────────────────────────────────────┐
-│ esc │ ✳  │ ▲ 41k ▼ 2.3k  │   /code-review  /simplify   ⚡ skip perms  │
-└─────┴────┴───────────────┴────────────────────────────────────────────┘
+┌─────┬────┬────────────┬─────────────────┬────────┬──────────────────────────────────────────┐
+│ esc │ ✳  │ working 42s │ 5h 22% · 7d 88% │ ▲ ▼    │  /ponytail-audit   ▦ board  ⚡ skip perms │
+└─────┴────┴────────────┴─────────────────┴────────┴──────────────────────────────────────────┘
 ```
+
+Tap the pet in the bar to collapse it back to the Control Strip.
 
 And when Claude asks for permission, the bar becomes the answer:
 
@@ -24,6 +31,17 @@ goes back to normal.
 
 ## Features
 
+- **A permanent Claude pet** next to the Control Strip, with a mood that
+  tracks what Claude is doing across all your sessions. Launches at login.
+- **Done notifications.** The status reads `✓ done 9:41 PM · 3m 12s`
+  when a turn ends, and you get a macOS notification if you're not
+  looking at your terminal.
+- **Your plan limits**: 5-hour and 7-day usage, orange at 75%, red at 90%
+  (see *Limits* below).
+- **`▦ board`** rebuilds and opens the ponytail plugin's
+  band task board from its CSV ledgers.
+- **Buttons find your terminal.** Tap a typing button from another app and
+  ClaudeBar brings your last terminal forward first.
 - **Permission prompts on the bar** — Allow Once / Always Allow / Reject,
   one tap each. Reject maps to Escape, just like in the terminal.
 - **Skill shortcuts** — your most-used slash commands as buttons.
@@ -95,14 +113,35 @@ Touch Bar, so we use the same two stable-since-10.14 AppKit class methods
 every Touch Bar customizer (Pock, MTMR, …) uses. They're looked up at
 runtime and ClaudeBar simply does nothing if they ever disappear.
 
+## Limits
+
+Claude Code only hands your rate limits to the status line command, so a
+status line script has to save them where ClaudeBar can read them. Point
+`limitsFile` in the config at a JSON file shaped like:
+
+```json
+{"five_hour": 13, "seven_day": 87, "at": "2026-11-30T03:57:20.685Z"}
+```
+
+A status line script can write it from its stdin, e.g. in Node:
+
+```js
+const l = JSON.parse(stdin).rate_limits
+fs.writeFileSync(file, JSON.stringify({ five_hour: l?.five_hour?.used_percentage,
+  seven_day: l?.seven_day?.used_percentage, at: new Date().toISOString() }))
+```
+
+Readings older than their window show `–`, since that window already reset.
+
 ## Configuration
 
 `~/.claudebar/config.json` — every key is optional:
 
 ```json
 {
-  "skills": ["/code-review", "/simplify", "/init"],
+  "skills": ["/ponytail-audit"],
   "showUsage": true,
+  "limitsFile": "~/.claude/plugins/claude-hud/weekly-usage.json",
   "offerSkipPermissions": true,
   "terminalBundleIDs": ["com.apple.Terminal", "com.googlecode.iterm2"]
 }
@@ -112,8 +151,10 @@ Restart ClaudeBar after editing (menu bar ✳ → Quit, then reopen).
 
 ## Known quirks
 
-- macOS draws a small ✕ at the left edge of any system-modal Touch Bar.
-  Tapping it hides ClaudeBar until the next event brings it back.
+- The pet sits next to the Control Strip, so keep the Touch Bar set to
+  show the Control Strip (System Settings → Keyboard → Touch Bar Settings).
+- After an update, macOS may ask for Accessibility access again, because
+  the ad-hoc signature changed.
 - The Allow/Always Allow buttons press `1`/`2` in your terminal. If a
   particular prompt orders its options differently, glance at the screen
   before tapping — or just use the keyboard for that one.
@@ -128,6 +169,13 @@ rm -rf ~/Applications/ClaudeBar.app ~/.claudebar
 
 Then remove the `claudebar-relay.sh` entries from the `hooks` section of
 `~/.claude/settings.json`.
+
+## Development
+
+`make check` runs the self-checks for the limits parser and time formatting.
+
+The Claude name and logo are trademarks of Anthropic. The spark path comes
+from [Simple Icons](https://simpleicons.org).
 
 ## License
 
