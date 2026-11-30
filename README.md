@@ -46,7 +46,9 @@ goes back to normal.
 - **Clawd and your sessions.** Clawd, the Claude Code mascot, sits on the
   bar with a count of live sessions. He blinks, walks in place while
   Claude works, and hops when it's done. While Claude is quiet he wanders
-  the open space on the bar and hops now and then. Tap him for the session list; tap a session to
+  the open space on the bar and hops now and then. Tap him for the session list: every open session, idle ones
+  included (a process scan every 20 seconds finds sessions that haven't
+  sent a hook event yet). Tap a session to
   select its exact tab in Terminal.app or iTerm2, matched by tty (other
   terminals just come forward). The first jump asks for Automation access.
 - **`↺ reset`** runs `/limit-reset`, Claude Code's command for using an

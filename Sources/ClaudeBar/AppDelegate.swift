@@ -31,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// You collapsed the bar: don't auto-expand it again until you switch
     /// apps or start a new session.
     private var userCollapsed = false
+    private var scanTimer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setUpMenuBarItem()
@@ -74,6 +75,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.focusTerminal(then: action)
         }
         touchBarController.installTray()
+        // Hook events only cover sessions that do something; a process scan
+        // finds the idle ones too, and drops sessions whose process is gone.
+        scanTimer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
+            self?.scanSessions()
+        }
+        scanSessions()
 
         // Track which app is frontmost so we only auto-expand while you're
         // actually looking at your terminal.
@@ -103,6 +110,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let cwd = event.cwd { session.cwd = cwd }
         if let tty = event.tty, !tty.isEmpty { session.tty = tty }
         if let app = event.app, !app.isEmpty { session.app = app }
+        // A session found by the process scan now has a real id: merge.
+        if let tty = session.tty {
+            for (otherID, other) in sessions where otherID != id && other.tty == tty && otherID.hasPrefix("proc-") {
+                sessions[otherID] = nil
+                session.started = min(session.started, other.started)
+                session.cwd = session.cwd ?? other.cwd
+                session.app = session.app ?? other.app
+            }
+        }
 
         switch event.hookEventName {
         case "SessionStart":
@@ -153,6 +169,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if session.needsYou { pendingPermissionMessage = nil }
         } else {
             sessions[id] = session
+        }
+        refreshTouchBar()
+    }
+
+    private func scanSessions() {
+        DispatchQueue.global(qos: .utility).async {
+            let found = SessionScanner.scan()
+            DispatchQueue.main.async { self.merge(found) }
+        }
+    }
+
+    /// Adds sessions the scan found that hooks haven't told us about, and
+    /// drops sessions whose process has exited.
+    private func merge(_ found: [SessionScanner.Found]) {
+        let liveTTYs = Set(found.map(\.tty))
+        for (id, session) in sessions {
+            let gone = session.tty.map { !liveTTYs.contains($0) } ?? id.hasPrefix("proc-")
+            if gone { sessions[id] = nil }
+        }
+        for f in found where !sessions.values.contains(where: { $0.tty == f.tty }) {
+            var session = Session(id: "proc-\(f.pid)")
+            session.tty = f.tty
+            session.cwd = f.cwd
+            session.app = f.app
+            sessions[session.id] = session
         }
         refreshTouchBar()
     }

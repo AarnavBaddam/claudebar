@@ -48,4 +48,16 @@ assert(Activity.overall([a, b]) == .needsYou)
 b.action = nil
 assert(b.summary(now: now) == "✳ beta · thinking · 5s")
 
+// session scan keeps interactive claude processes on a tty, skips helpers
+let ps = """
+60264 1 ??       claude bg-pty-host --bg-pty-host /tmp/x
+79674 78963 ttys000  claude
+62994 62991 ttys001  claude bg-spare --bg-spare /tmp/y
+85219 85000 ttys005  /Users/me/.local/bin/claude --dangerously-skip-permissions
+90000 1 ttys006  vim claude.md
+"""
+let found = SessionScanner.parse(ps)
+assert(found.map(\.pid) == [79674, 85219])
+assert(found.map(\.tty) == ["/dev/ttys000", "/dev/ttys005"])
+
 print("all checks passed")

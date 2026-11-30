@@ -5,10 +5,12 @@ import AppKit
 enum Jump {
     static func to(_ session: Session) {
         // The tty normally rides in on hook events. If it's missing or
-        // stale, try every `claude` process in the session's directory
-        // (background sessions have ttys with no window, so try them all).
+        // stale, try every open session in the same directory.
         var ttys = [session.tty].compactMap(valid)
-        ttys += (session.cwd.map(findTTYs) ?? []).compactMap(valid).filter { !ttys.contains($0) }
+        if let cwd = session.cwd {
+            ttys += SessionScanner.scan().filter { $0.cwd == cwd }.map(\.tty)
+                .compactMap(valid).filter { !ttys.contains($0) }
+        }
 
         for tty in ttys {
             if session.app != "com.googlecode.iterm2", isRunning("com.apple.Terminal"),
@@ -79,30 +81,5 @@ enum Jump {
         let result = NSAppleScript(source: source)?.executeAndReturnError(&error)
         if let error = error { NSLog("ClaudeBar: jump failed — \(error)") }
         return result?.booleanValue ?? false
-    }
-
-    /// The ttys of every `claude` process running in `cwd`, via ps and lsof.
-    private static func findTTYs(cwd: String) -> [String] {
-        var found: [String] = []
-        for line in output("/bin/ps", ["-axo", "pid=,tty=,comm="]).split(separator: "\n") {
-            let f = line.split(separator: " ")
-            guard f.count >= 3, f[2].hasSuffix("claude"), f[1] != "??" else { continue }
-            let cwds = output("/usr/sbin/lsof", ["-a", "-p", String(f[0]), "-d", "cwd", "-Fn"])
-            if cwds.split(separator: "\n").contains(Substring("n" + cwd)) { found.append("/dev/\(f[1])") }
-        }
-        return found
-    }
-
-    private static func output(_ path: String, _ args: [String]) -> String {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: path)
-        p.arguments = args
-        let pipe = Pipe()
-        p.standardOutput = pipe
-        p.standardError = FileHandle.nullDevice
-        guard (try? p.run()) != nil else { return "" }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
-        return String(decoding: data, as: UTF8.self)
     }
 }

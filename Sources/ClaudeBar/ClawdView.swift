@@ -158,14 +158,17 @@ final class ClawdView: NSView {
         CATransaction.commit()
     }
 
-    private func walkLegs(for duration: Double) {
-        for (legs, phase) in [(legsA, [Float(1), 0]), (legsB, [Float(0), 1])] {
-            let step = CAKeyframeAnimation(keyPath: "opacity")
+    /// Steps: the two leg pairs take turns lifting (tucking half into the
+    /// body), so all four feet stay on screen. nil walks forever.
+    private func walkLegs(for duration: Double?) {
+        let lift = Self.px
+        for (legs, phase) in [(legsA, [CGFloat(0), lift]), (legsB, [lift, CGFloat(0)])] {
+            let step = CAKeyframeAnimation(keyPath: "transform.translation.y")
             step.values = phase
             step.calculationMode = .discrete
             step.duration = 0.4
-            step.repeatDuration = duration
-            legs.add(step, forKey: "stroll")
+            if let duration = duration { step.repeatDuration = duration } else { step.repeatCount = .infinity }
+            legs.add(step, forKey: "walk")
         }
     }
 
@@ -189,15 +192,8 @@ final class ClawdView: NSView {
         case .idle:
             break
         case .working:
-            // Alternate leg pairs, with a little bob in step.
-            for (legs, phase) in [(legsA, [Float(1), 0]), (legsB, [Float(0), 1])] {
-                let step = CAKeyframeAnimation(keyPath: "opacity")
-                step.values = phase
-                step.calculationMode = .discrete
-                step.duration = 0.4
-                step.repeatCount = .infinity
-                legs.add(step, forKey: "walk")
-            }
+            // Walks in place, with a little bob in step.
+            walkLegs(for: nil)
             body.add(Self.keyframes("transform.translation.y", [0, 1, 0], duration: 0.2), forKey: "mood")
         case .needsYou:
             body.add(Self.keyframes("transform.translation.x", [0, -2, 2, 0], duration: 0.25), forKey: "mood")

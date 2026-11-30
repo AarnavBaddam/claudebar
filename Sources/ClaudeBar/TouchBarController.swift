@@ -6,8 +6,10 @@ import AppKit
 ///
 ///   full bar, covering the whole Touch Bar:
 ///   idle:        [pet] [status] [limits] [3 Clawd roaming…] [‹swipe› skills… board reset night ⚡ skip]
-///   permission:  [pet] [message]             [Allow Once] [Always Allow] [Reject]
+///   permission:  [pet] [message…]            [Allow Once] [Always Allow] [Reject]
 ///   sessions:    [pet] [3 Clawd] [‹swipe› ✳ proj-a · editing x · 1m] [✓ proj-b · done 9:41] …
+///
+/// Each layout is one Touch Bar item holding our own row (see fullBar).
 ///
 /// Tapping the pet in the full bar collapses it back to the tray; tapping
 /// Clawd opens and closes the sessions list. Button rows scroll with a swipe. MacBooks with a Touch Bar
@@ -93,18 +95,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
 
         let bar = NSTouchBar()
         bar.delegate = self
-        switch mode {
-        case .idle:
-            var ids: [NSTouchBarItem.Identifier] = [.pet, .status, .limits]
-            if config.showUsage { ids.append(.usage) }
-            // Clawd takes whatever space is left and roams it.
-            bar.defaultItemIdentifiers = ids + [.clawd, .actions]
-        case .permission:
-            bar.defaultItemIdentifiers = [.pet, .permissionMessage, .flexibleSpace,
-                                          .allowOnce, .alwaysAllow, .reject]
-        case .sessions:
-            bar.defaultItemIdentifiers = [.pet, .clawd, .sessionList]
-        }
+        bar.defaultItemIdentifiers = [.main]
         clawd.roams = mode == .idle
 
         SystemModalTouchBar.present(bar, trayIdentifier: .trayPet)
@@ -221,78 +212,99 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
 
     func touchBar(_ touchBar: NSTouchBar,
                   makeItemForIdentifier identifier: NSTouchBarItem.Identifier) -> NSTouchBarItem? {
-        switch identifier {
-        case .pet:
-            return wrap(barPet, identifier)
+        guard identifier == .main else { return nil }
+        return wrap(fullBar(for: mode), identifier)
+    }
 
-        case .clawd:
-            return wrap(clawd, identifier)
+    /// The whole bar is one item holding our own row, so every width and
+    /// gap is ours: fixed, even, and nothing shifts as text changes.
+    private func fullBar(for mode: Mode) -> NSView {
+        statusLabel = nil
+        limitsLabel = nil
+        usageLabel = nil
+        sessionStack = nil
+        var views: [NSView] = [barPet]
 
-        case .status:
-            let field = label(activity.text())
-            field.lineBreakMode = .byTruncatingTail
-            // Fixed width, so Clawd's patch doesn't twitch as the clock ticks.
-            field.widthAnchor.constraint(equalToConstant: 175).isActive = true
-            statusLabel = field
-            refreshLabels()
-            return wrap(field, identifier)
-
-        case .limits:
-            limitsLabel = label("")
-            refreshLabels()
-            return limitsLabel.map { wrap($0, identifier) }
-
-        case .usage:
-            usageLabel = label(usageTracker.summary)
-            usageLabel?.textColor = .tertiaryLabelColor
-            return usageLabel.map { wrap($0, identifier) }
-
-        case .sessionList:
-            let stack = row()
-            sessionStack = stack
-            rebuildSessionButtons()
-            return wrap(scrollingRow(stack, maxWidth: nil), identifier)
-
-        case .actions:
-            // Skills, then the fixed buttons, in one swipeable row.
-            let stack = row()
-            for skill in config.skills {
-                let b = NSButton(title: skill, target: self, action: #selector(runSkill(_:)))
-                b.bezelColor = NSColor.darkGray
-                stack.addArrangedSubview(b)
+        switch mode {
+        case .idle:
+            let status = fixed(label(activity.text()), width: 112)
+            statusLabel = status
+            views.append(status)
+            let limits = fixed(label(""), width: 112)
+            limitsLabel = limits
+            views.append(limits)
+            if config.showUsage {
+                let usage = fixed(label(usageTracker.summary), width: 96)
+                usage.textColor = .tertiaryLabelColor
+                usageLabel = usage
+                views.append(usage)
             }
-            stack.addArrangedSubview(NSButton(title: "▦ board", target: self, action: #selector(openBoard)))
-            stack.addArrangedSubview(NSButton(title: "↺ reset", target: self, action: #selector(useLimitReset)))
-            let night = NSButton(title: "☾ night", target: self, action: #selector(startNightProtocol))
-            night.bezelColor = NSColor(srgbRed: 0.18, green: 0.2, blue: 0.42, alpha: 1)
-            stack.addArrangedSubview(night)
-            if config.offerSkipPermissions {
-                stack.addArrangedSubview(NSButton(title: "⚡ skip", target: self,
-                                                  action: #selector(startSkipPermissionsSession)))
-            }
-            return wrap(scrollingRow(stack, maxWidth: 420), identifier)
+            views.append(clawd) // takes the space left over, and roams it
+            views.append(scrollingRow(actionButtons(), maxWidth: 420))
+            refreshLabels()
 
-        case .permissionMessage:
-            guard case let .permission(message) = mode else { return nil }
+        case let .permission(message):
             let field = label(message)
             field.lineBreakMode = .byTruncatingTail
             field.textColor = .labelColor
-            return wrap(field, identifier)
+            field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            views.append(field)
+            views.append(NSButton(title: "Allow Once", target: self, action: #selector(allowOnce)))
+            views.append(NSButton(title: "Always Allow", target: self, action: #selector(alwaysAllow)))
+            let reject = NSButton(title: "Reject", target: self, action: #selector(reject))
+            reject.bezelColor = NSColor(srgbRed: 0.45, green: 0.15, blue: 0.12, alpha: 1)
+            views.append(reject)
 
-        case .allowOnce:
-            return button(identifier, title: "Allow Once", action: #selector(allowOnce))
-
-        case .alwaysAllow:
-            return button(identifier, title: "Always Allow", action: #selector(alwaysAllow))
-
-        case .reject:
-            let item = button(identifier, title: "Reject", action: #selector(reject))
-            (item.view as? NSButton)?.bezelColor = NSColor(srgbRed: 0.45, green: 0.15, blue: 0.12, alpha: 1)
-            return item
-
-        default:
-            return nil
+        case .sessions:
+            views.append(clawd)
+            let stack = row()
+            sessionStack = stack
+            rebuildSessionButtons()
+            views.append(scrollingRow(stack, maxWidth: nil))
         }
+
+        let bar = NSStackView(views: views)
+        bar.orientation = .horizontal
+        bar.alignment = .centerY
+        bar.distribution = .fill
+        bar.spacing = 14
+        bar.detachesHiddenViews = false
+        for view in views where view !== clawd && view.contentHuggingPriority(for: .horizontal) > .defaultLow {
+            view.setContentHuggingPriority(.required, for: .horizontal)
+        }
+        // shortcut: assumes the 2008px-wide Touch Bar of 2016–2020 MacBook Pros
+        // with a physical Esc; measure the bar if a model ever differs.
+        bar.widthAnchor.constraint(equalToConstant: Self.barWidth).isActive = true
+        return bar
+    }
+
+    private static let barWidth: CGFloat = 990
+
+    private func fixed(_ field: NSTextField, width: CGFloat) -> NSTextField {
+        field.lineBreakMode = .byTruncatingTail
+        field.widthAnchor.constraint(equalToConstant: width).isActive = true
+        return field
+    }
+
+    /// Skills, then the fixed buttons, in one swipeable row.
+    private func actionButtons() -> NSStackView {
+        let stack = row()
+        for skill in config.skills {
+            let b = NSButton(title: skill, target: self, action: #selector(runSkill(_:)))
+            b.bezelColor = NSColor.darkGray
+            stack.addArrangedSubview(b)
+        }
+        stack.addArrangedSubview(NSButton(title: "▦ board", target: self, action: #selector(openBoard)))
+        stack.addArrangedSubview(NSButton(title: "↺ reset", target: self, action: #selector(useLimitReset)))
+        let night = NSButton(title: "☾ night", target: self, action: #selector(startNightProtocol))
+        night.bezelColor = NSColor(srgbRed: 0.18, green: 0.2, blue: 0.42, alpha: 1)
+        stack.addArrangedSubview(night)
+        if config.offerSkipPermissions {
+            stack.addArrangedSubview(NSButton(title: "⚡ skip", target: self,
+                                              action: #selector(startSkipPermissionsSession)))
+        }
+        return stack
     }
 
     private func label(_ text: String) -> NSTextField {
@@ -306,11 +318,6 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         let item = NSCustomTouchBarItem(identifier: identifier)
         item.view = view
         return item
-    }
-
-    private func button(_ identifier: NSTouchBarItem.Identifier,
-                        title: String, action: Selector) -> NSCustomTouchBarItem {
-        wrap(NSButton(title: title, target: self, action: action), identifier)
     }
 
     // MARK: - Button actions
@@ -372,15 +379,5 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
 
 private extension NSTouchBarItem.Identifier {
     static let trayPet = Self("dev.claudebar.tray-pet")
-    static let pet = Self("dev.claudebar.pet")
-    static let clawd = Self("dev.claudebar.clawd")
-    static let status = Self("dev.claudebar.status")
-    static let limits = Self("dev.claudebar.limits")
-    static let usage = Self("dev.claudebar.usage")
-    static let sessionList = Self("dev.claudebar.sessions")
-    static let actions = Self("dev.claudebar.actions")
-    static let permissionMessage = Self("dev.claudebar.permission.message")
-    static let allowOnce = Self("dev.claudebar.permission.allow-once")
-    static let alwaysAllow = Self("dev.claudebar.permission.always-allow")
-    static let reject = Self("dev.claudebar.permission.reject")
+    static let main = Self("dev.claudebar.main")
 }

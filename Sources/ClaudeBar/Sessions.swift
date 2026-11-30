@@ -3,7 +3,7 @@ import Foundation
 /// One live Claude Code session, as seen through its hook events.
 struct Session {
     let id: String
-    let started: Date
+    var started: Date
     var cwd: String?
     /// Terminal tab and app running it (tagged by claudebar-relay.sh).
     var tty: String?
@@ -108,9 +108,8 @@ enum Activity: Equatable {
         case .needsYou: return "needs you"
         case let .working(since, _, _):
             return "working \(Self.elapsed(now.timeIntervalSince(since)))"
-        case let .done(at, took):
-            let time = DateFormatter.localizedString(from: at, dateStyle: .none, timeStyle: .short)
-            return "✓ done \(time)" + (took.map { " · \(Self.elapsed($0))" } ?? "")
+        case let .done(at, _):
+            return "✓ done \(DateFormatter.localizedString(from: at, dateStyle: .none, timeStyle: .short))"
         }
     }
 
