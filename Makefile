@@ -27,13 +27,10 @@ bundle: build
 install: bundle
 	./install.sh
 
-# Self-checks for the pure logic (limits parsing, time formatting).
+# Self-checks for the pure logic (limits, status text, tool descriptions).
 check:
 	mkdir -p build
-	swiftc Tests/main.swift Sources/ClaudeBar/Limits.swift Sources/ClaudeBar/TouchBarController.swift \
-		Sources/ClaudeBar/PetView.swift Sources/ClaudeBar/ClaudeLogo.swift Sources/ClaudeBar/Config.swift \
-		Sources/ClaudeBar/UsageTracker.swift Sources/ClaudeBar/KeySender.swift \
-		Sources/ClaudeBar/SystemModalTouchBar.swift -o build/check
+	swiftc Tests/main.swift $(filter-out Sources/ClaudeBar/main.swift,$(SOURCES)) -o build/check
 	./build/check
 
 clean:

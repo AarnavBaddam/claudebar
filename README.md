@@ -11,18 +11,25 @@ Tap the pet, or type `claude` in your terminal, and the Claude bar takes
 over the whole Touch Bar:
 
 ```
-┌─────┬────┬────────────┬─────────────────┬────────┬──────────────────────────────────────────┐
-│ esc │ ✳  │ working 42s │ 5h 22% · 7d 88% │ ▲ ▼    │  /ponytail-audit   ▦ board  ⚡ skip perms │
-└─────┴────┴────────────┴─────────────────┴────────┴──────────────────────────────────────────┘
+┌────┬───────────────────────────────────────────┬────────────────┬─────────┬──────────────────────────────────────────────┐
+│ ✳  │ working 1m 05s · 12 tools · editing App…  │ 5h 50% · 7d 92% │ ▟█▙ 3   │ /ponytail-audit ▦ board ↺ reset ☾ night ⚡ skip │
+└────┴───────────────────────────────────────────┴────────────────┴─────────┴──────────────────────────────────────────────┘
 ```
 
-Tap the pet in the bar to collapse it back to the Control Strip.
+Tap the pet in the bar to collapse it back to the Control Strip. Tap
+Clawd to see every Claude session; tap one to jump to its terminal tab:
+
+```
+┌────┬─────────┬──────────────┬─────────────┬───────────┐
+│ ✳  │ ▟█▙ 3   │ ✳ claudebar  │ ✓ sleipnir  │ · OpenBot │
+└────┴─────────┴──────────────┴─────────────┴───────────┘
+```
 
 And when Claude asks for permission, the bar becomes the answer:
 
 ```
 ┌─────┬────┬──────────────────────────────┬────────────────────────────────┐
-│ esc │ ✳  │ Claude needs your permission │ Allow Once │ Always Allow │ ✕  │
+│ ✳  │ Claude needs your permission │ Allow Once │ Always Allow │ Reject │
 └─────┴────┴──────────────────────────────┴────────────────────────────────┘
 ```
 
@@ -31,6 +38,17 @@ goes back to normal.
 
 ## Features
 
+- **Live detail while Claude works**: elapsed time, tool count and what
+  it's doing right now (`editing AppDelegate.swift`, `$ Run tests`,
+  `agent: review diff`), from a `PreToolUse` hook.
+- **Clawd and your sessions.** Clawd, the Claude Code mascot, sits on the
+  bar with a count of live sessions. He blinks, walks while Claude works,
+  and hops when it's done. Tap him for the session list; tap a session to
+  select its exact tab in Terminal.app or iTerm2 (other terminals just
+  come forward). The first jump asks for Automation access.
+- **`↺ reset`** runs `/limit-reset`, Claude Code's command for using an
+  available limit reset. Claude Code asks you to confirm before spending it.
+- **`☾ night`** sends your overnight-run prompt (`nightPrompt` in the config).
 - **A permanent Claude pet** next to the Control Strip, with a mood that
   tracks what Claude is doing across all your sessions. Launches at login.
 - **Done notifications.** The status reads `✓ done 9:41 PM · 3m 12s`
@@ -50,8 +68,6 @@ goes back to normal.
   straight from the session transcript.
 - **`⚡ skip perms`** — types `claude --dangerously-skip-permissions` for
   you (without pressing Return — that part is on you, deliberately).
-- **esc never leaves** — it's the only Esc this keyboard has, so it's
-  always the leftmost button.
 - **Works with the Claude desktop app too** — `com.anthropic.claudefordesktop`
   is in the default app list alongside the usual terminals.
 - **A tiny Claude** — the ✳ starburst breathes on the bar while Claude
@@ -140,8 +156,9 @@ Readings older than their window show `–`, since that window already reset.
 ```json
 {
   "skills": ["/ponytail-audit"],
-  "showUsage": true,
+  "showUsage": false,
   "limitsFile": "~/.claude/plugins/claude-hud/weekly-usage.json",
+  "nightPrompt": "I'm going to sleep. Start the overnight run protocol from my CLAUDE.md for the work we just planned.",
   "offerSkipPermissions": true,
   "terminalBundleIDs": ["com.apple.Terminal", "com.googlecode.iterm2"]
 }
@@ -172,9 +189,10 @@ Then remove the `claudebar-relay.sh` entries from the `hooks` section of
 
 ## Development
 
-`make check` runs the self-checks for the limits parser and time formatting.
+`make check` runs the self-checks for limits parsing, status text and tool
+descriptions.
 
-The Claude name and logo are trademarks of Anthropic. The spark path comes
+The Claude name and logo, and Clawd, are trademarks of Anthropic. The spark path comes
 from [Simple Icons](https://simpleicons.org).
 
 ## License

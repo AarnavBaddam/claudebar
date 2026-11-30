@@ -1,0 +1,113 @@
+import Foundation
+
+/// One live Claude Code session, as seen through its hook events.
+struct Session {
+    let id: String
+    let started: Date
+    var cwd: String?
+    /// Terminal tab and app running it (tagged by claudebar-relay.sh).
+    var tty: String?
+    var app: String?
+    /// Set from your prompt until Claude stops.
+    var workingSince: Date?
+    /// What Claude is doing right now, e.g. "editing AppDelegate.swift".
+    var action: String?
+    var actionAt: Date?
+    var tools = 0
+    var lastDone: (at: Date, took: TimeInterval?)?
+    var needsYou = false
+
+    init(id: String, started: Date = Date()) {
+        self.id = id
+        self.started = started
+    }
+
+    var name: String {
+        cwd.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "session"
+    }
+
+    var activity: Activity {
+        if needsYou { return .needsYou }
+        if let since = workingSince { return .working(since: since, action: action, tools: tools) }
+        if let done = lastDone { return .done(at: done.at, took: done.took) }
+        return .ready
+    }
+
+    /// A short phrase for a tool call, from PreToolUse's tool_name and tool_input.
+    static func describe(tool: String, input: HookEvent.ToolInput?) -> String {
+        let file = input?.filePath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "a file"
+        switch tool {
+        case "Bash": return "$ " + (input?.description ?? input?.command ?? "shell")
+        case "Edit", "MultiEdit", "NotebookEdit": return "editing \(file)"
+        case "Write": return "writing \(file)"
+        case "Read": return "reading \(file)"
+        case "Grep", "Glob": return "searching \(input?.pattern ?? "files")"
+        case "WebFetch": return "fetching \(input?.url.flatMap { URL(string: $0)?.host } ?? "a page")"
+        case "WebSearch": return "web: \(input?.query ?? "search")"
+        case "Task", "Agent": return "agent: \(input?.description ?? "subagent")"
+        case "TodoWrite": return "planning"
+        default:
+            // mcp__server__tool reads better as "tool (server)".
+            let parts = tool.components(separatedBy: "__")
+            if parts.count == 3, parts[0] == "mcp" { return "\(parts[2]) (\(parts[1]))" }
+            return tool
+        }
+    }
+}
+
+/// What Claude is up to, across all live sessions.
+enum Activity: Equatable {
+    case noSession
+    case ready
+    case needsYou
+    case working(since: Date, action: String?, tools: Int)
+    case done(at: Date, took: TimeInterval?)
+
+    /// Needs-you beats working beats done. While working, describes the
+    /// session that did something most recently.
+    static func overall(_ sessions: [Session]) -> Activity {
+        if sessions.isEmpty { return .noSession }
+        if sessions.contains(where: { $0.needsYou }) { return .needsYou }
+        let working = sessions.filter { $0.workingSince != nil }
+        if let busiest = working.max(by: { ($0.actionAt ?? $0.workingSince!) < ($1.actionAt ?? $1.workingSince!) }) {
+            let action = busiest.action.map { working.count > 1 ? "\(busiest.name): \($0)" : $0 }
+            return .working(since: busiest.workingSince!, action: action, tools: busiest.tools)
+        }
+        if let done = sessions.compactMap({ $0.lastDone }).max(by: { $0.at < $1.at }) {
+            return .done(at: done.at, took: done.took)
+        }
+        return .ready
+    }
+
+    var mood: PetView.Mood {
+        switch self {
+        case .noSession, .ready: return .idle
+        case .working: return .working
+        case .needsYou: return .needsYou
+        case .done: return .done
+        }
+    }
+
+    func text(now: Date = Date()) -> String {
+        switch self {
+        case .noSession: return "no session"
+        case .ready: return "ready"
+        case .needsYou: return "needs you"
+        case let .working(since, action, tools):
+            var parts = ["working \(Self.elapsed(now.timeIntervalSince(since)))"]
+            if tools > 0 { parts.append(tools == 1 ? "1 tool" : "\(tools) tools") }
+            parts.append(action ?? "thinking")
+            return parts.joined(separator: " · ")
+        case let .done(at, took):
+            let time = DateFormatter.localizedString(from: at, dateStyle: .none, timeStyle: .short)
+            return "✓ done \(time)" + (took.map { " · \(Self.elapsed($0))" } ?? "")
+        }
+    }
+
+    static func elapsed(_ t: TimeInterval) -> String {
+        let s = max(0, Int(t))
+        if s < 60 { return "\(s)s" }
+        if s < 3600 { return "\(s / 60)m \(String(format: "%02d", s % 60))s" }
+        return "\(s / 3600)h \(String(format: "%02d", s / 60 % 60))m"
+    }
+}

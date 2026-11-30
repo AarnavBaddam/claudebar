@@ -23,7 +23,7 @@ struct Config: Decodable {
     ]
 
     /// Show the running token counter for the active session.
-    var showUsage: Bool = true
+    var showUsage: Bool = false
 
     /// Show the "skip permissions" shortcut button. It types
     /// `claude --dangerously-skip-permissions` into your terminal —
@@ -35,6 +35,9 @@ struct Config: Decodable {
     /// only hands rate limits to the status line, so a status line script
     /// has to write this file (see README).
     var limitsFile: String = "~/.claude/plugins/claude-hud/weekly-usage.json"
+
+    /// What the ☾ night button sends to Claude.
+    var nightPrompt: String = "I'm going to sleep. Start the overnight run protocol from my CLAUDE.md for the work we just planned."
 
     static var directory: URL {
         FileManager.default.homeDirectoryForCurrentUser
@@ -57,7 +60,7 @@ struct Config: Decodable {
 
     // Let people omit keys they don't care about in config.json.
     private enum CodingKeys: String, CodingKey {
-        case skills, terminalBundleIDs, showUsage, offerSkipPermissions, limitsFile
+        case skills, terminalBundleIDs, showUsage, offerSkipPermissions, limitsFile, nightPrompt
     }
 
     init() {}
@@ -70,5 +73,6 @@ struct Config: Decodable {
         showUsage = try c.decodeIfPresent(Bool.self, forKey: .showUsage) ?? defaults.showUsage
         offerSkipPermissions = try c.decodeIfPresent(Bool.self, forKey: .offerSkipPermissions) ?? defaults.offerSkipPermissions
         limitsFile = try c.decodeIfPresent(String.self, forKey: .limitsFile) ?? defaults.limitsFile
+        nightPrompt = try c.decodeIfPresent(String.self, forKey: .nightPrompt) ?? defaults.nightPrompt
     }
 }

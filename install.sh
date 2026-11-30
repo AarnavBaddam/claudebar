@@ -51,7 +51,7 @@ if os.path.exists(settings_path):
 hooks = settings.setdefault("hooks", {})
 relay_hook = {"type": "command", "command": relay}
 
-for event in ["SessionStart", "SessionEnd", "Notification", "Stop", "UserPromptSubmit"]:
+for event in ["SessionStart", "SessionEnd", "Notification", "Stop", "UserPromptSubmit", "PreToolUse"]:
     entries = hooks.setdefault(event, [])
     already = any(
         h.get("command") == relay

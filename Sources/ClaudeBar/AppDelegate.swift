@@ -7,6 +7,7 @@ import UserNotifications
 ///  - hook events arrive over the unix socket and update session state
 ///  - the full Claude bar covers the Touch Bar when you tap the pet, or
 ///    while a terminal is frontmost AND a Claude Code session is alive
+///  - Clawd lists every live session; tap one to jump to its terminal tab
 ///  - when Claude finishes a turn the pet hops, and you get a notification
 ///    if you're not looking at your terminal
 ///  - a small menu bar item for status and quitting
@@ -19,10 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
 
     /// Live Claude Code sessions, keyed by session id.
-    private var activeSessions: Set<String> = []
-    /// Sessions mid-turn, with when you sent the prompt.
-    private var workingSince: [String: Date] = [:]
-    private var lastDone: (at: Date, took: TimeInterval?)?
+    private var sessions: [String: Session] = [:]
     /// The permission prompt we're currently showing buttons for, if any.
     private var pendingPermissionMessage: String?
 
@@ -65,6 +63,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.userCollapsed = true
             self?.refreshTouchBar()
         }
+        touchBarController.onJump = { [weak self] id in
+            if let session = self?.sessions[id] { Jump.to(session) }
+        }
+        touchBarController.onAnswered = { [weak self] in
+            self?.clearPermission()
+            self?.refreshTouchBar()
+        }
         touchBarController.withTerminal = { [weak self] action in
             self?.focusTerminal(then: action)
         }
@@ -91,9 +96,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         let id = event.sessionId ?? "unknown"
+        let now = Date()
         // Any event proves the session is alive, even one that started
         // before ClaudeBar did.
-        if event.hookEventName != "SessionEnd" { activeSessions.insert(id) }
+        var session = sessions[id] ?? Session(id: id, started: now)
+        if let cwd = event.cwd { session.cwd = cwd }
+        if let tty = event.tty, !tty.isEmpty { session.tty = tty }
+        if let app = event.app, !app.isEmpty { session.app = app }
 
         switch event.hookEventName {
         case "SessionStart":
@@ -102,42 +111,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 usageTracker.watch(transcriptPath: transcript)
             }
 
-        case "SessionEnd":
-            activeSessions.remove(id)
-            workingSince[id] = nil
-            if activeSessions.isEmpty { usageTracker.stop() }
-            pendingPermissionMessage = nil
-
         case "UserPromptSubmit":
-            workingSince[id] = Date()
-            pendingPermissionMessage = nil
+            session.workingSince = now
+            session.tools = 0
+            session.action = nil
+            if session.needsYou { clearPermission() }
+            session.needsYou = false
+
+        case "PreToolUse":
+            // Claude moved on, so any permission prompt was answered.
+            if session.needsYou { clearPermission() }
+            session.needsYou = false
+            if session.workingSince == nil { session.workingSince = now }
+            session.tools += 1
+            session.action = Session.describe(tool: event.toolName ?? "tool", input: event.toolInput)
+            session.actionAt = now
 
         case "Notification":
             if event.isPermissionRequest {
                 pendingPermissionMessage = event.message
+                session.needsYou = true
             }
 
         case "Stop":
-            let started = workingSince.removeValue(forKey: id)
-            let now = Date()
-            lastDone = (now, started.map { now.timeIntervalSince($0) })
-            pendingPermissionMessage = nil
+            session.lastDone = (now, session.workingSince.map { now.timeIntervalSince($0) })
+            session.workingSince = nil
+            session.action = nil
+            if session.needsYou { pendingPermissionMessage = nil }
+            session.needsYou = false
             if !terminalIsFrontmost {
-                notifyDone(took: lastDone?.took, cwd: event.cwd)
+                notifyDone(took: session.lastDone?.took, cwd: session.cwd)
             }
 
         default:
             break
         }
 
+        if event.hookEventName == "SessionEnd" {
+            sessions[id] = nil
+            if sessions.isEmpty { usageTracker.stop() }
+            if session.needsYou { pendingPermissionMessage = nil }
+        } else {
+            sessions[id] = session
+        }
         refreshTouchBar()
     }
 
-    private var activity: Activity {
-        if pendingPermissionMessage != nil { return .needsYou }
-        if let since = workingSince.values.min() { return .working(since: since) }
-        if let done = lastDone { return .done(at: done.at, took: done.took) }
-        return activeSessions.isEmpty ? .noSession : .ready
+    private func clearPermission() {
+        pendingPermissionMessage = nil
+        for id in sessions.keys { sessions[id]?.needsYou = false }
     }
 
     private func notifyDone(took: TimeInterval?, cwd: String?) {
@@ -185,8 +207,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - Touch Bar state
 
     private func refreshTouchBar() {
-        touchBarController.setActivity(activity)
-        let auto = !activeSessions.isEmpty && terminalIsFrontmost && !userCollapsed
+        let list = sessions.values.sorted { $0.started < $1.started }
+        touchBarController.update(activity: Activity.overall(list), sessions: list)
+        let auto = !sessions.isEmpty && terminalIsFrontmost && !userCollapsed
         guard pinned || auto else {
             touchBarController.dismiss()
             return

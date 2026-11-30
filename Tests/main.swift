@@ -20,4 +20,26 @@ assert(reading("not json") == nil)
 assert(Activity.elapsed(5) == "5s")
 assert(Activity.elapsed(65) == "1m 05s")
 assert(Activity.elapsed(3 * 3600 + 120) == "3h 02m")
+// tool calls read as plain phrases
+func input(_ json: String) -> HookEvent.ToolInput? { try? JSONDecoder().decode(HookEvent.ToolInput.self, from: Data(json.utf8)) }
+assert(Session.describe(tool: "Edit", input: input(#"{"file_path":"/a/b/AppDelegate.swift"}"#)) == "editing AppDelegate.swift")
+assert(Session.describe(tool: "Bash", input: input(#"{"command":"npm test","description":"Run tests"}"#)) == "$ Run tests")
+assert(Session.describe(tool: "mcp__github__create_pr", input: nil) == "create_pr (github)")
+// a field of an unexpected type doesn't sink the rest
+assert(input(#"{"url":42,"file_path":"/x/y.txt"}"#)?.filePath == "/x/y.txt")
+
+// overall activity: needs-you > working > done; working names the busiest session
+var a = Session(id: "a", started: now); a.cwd = "/p/alpha"
+var b = Session(id: "b", started: now); b.cwd = "/p/beta"
+assert(Activity.overall([]) == .noSession)
+assert(Activity.overall([a, b]) == .ready)
+a.lastDone = (now, 30)
+assert(Activity.overall([a, b]) == .done(at: now, took: 30))
+a.workingSince = now.addingTimeInterval(-65); a.tools = 3; a.action = "reading x"; a.actionAt = now.addingTimeInterval(-1)
+b.workingSince = now.addingTimeInterval(-5); b.action = "editing y"; b.actionAt = now
+assert(Activity.overall([a, b]).text(now: now) == "working 5s · beta: editing y")
+a.needsYou = true
+assert(Activity.overall([a, b]) == .needsYou)
+assert(Activity.working(since: now.addingTimeInterval(-65), action: nil, tools: 0).text(now: now) == "working 1m 05s · thinking")
+
 print("all checks passed")
