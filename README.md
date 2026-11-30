@@ -28,9 +28,9 @@ Clawd to see every Claude session; tap one to jump to its terminal tab:
 And when Claude asks for permission, the bar becomes the answer:
 
 ```
-┌─────┬────┬──────────────────────────────┬────────────────────────────────┐
+┌────┬──────────────────────────────┬────────────┬──────────────┬────────┐
 │ ✳  │ Claude needs your permission │ Allow Once │ Always Allow │ Reject │
-└─────┴────┴──────────────────────────────┴────────────────────────────────┘
+└────┴──────────────────────────────┴────────────┴──────────────┴────────┘
 ```
 
 When the session ends (or you switch away from your terminal), the bar
