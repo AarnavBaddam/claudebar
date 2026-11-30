@@ -11,18 +11,19 @@ Tap the pet, or type `claude` in your terminal, and the Claude bar takes
 over the whole Touch Bar:
 
 ```
-┌────┬───────────────────────────────────────────┬────────────────┬─────────┬──────────────────────────────────────────────┐
-│ ✳  │ working 1m 05s · 12 tools · editing App…  │ 5h 50% · 7d 92% │ ▟█▙ 3   │ /ponytail-audit ▦ board ↺ reset ☾ night ⚡ skip │
-└────┴───────────────────────────────────────────┴────────────────┴─────────┴──────────────────────────────────────────────┘
+┌────┬────────────────┬─────────────────┬──────────────────────┬────────────────────────────────────────┐
+│ ✳  │ working 1m 05s │ 5h 50% · 7d 92% │ 3   ▟█▙ →  (roaming)  │ /ponytail-audit ▦ board ↺ reset ☾ night ‹swipe› │
+└────┴────────────────┴─────────────────┴──────────────────────┴────────────────────────────────────────┘
 ```
 
 Tap the pet in the bar to collapse it back to the Control Strip. Tap
-Clawd to see every Claude session; tap one to jump to its terminal tab:
+Clawd to see every Claude session and what each one is doing; tap one to
+jump to its terminal tab. Swipe either button row to scroll it.
 
 ```
-┌────┬─────────┬──────────────┬─────────────┬───────────┐
-│ ✳  │ ▟█▙ 3   │ ✳ claudebar  │ ✓ sleipnir  │ · OpenBot │
-└────┴─────────┴──────────────┴─────────────┴───────────┘
+┌────┬─────────┬─────────────────────────────────────────────────┬───────────────────────┐
+│ ✳  │ 3 ▟█▙   │ ✳ claudebar · editing TouchBarController.swift · 3s │ ✓ OpenBot · done 10:26 │ ‹swipe›
+└────┴─────────┴─────────────────────────────────────────────────┴───────────────────────┘
 ```
 
 And when Claude asks for permission, the bar becomes the answer:
@@ -38,14 +39,16 @@ goes back to normal.
 
 ## Features
 
-- **Live detail while Claude works**: elapsed time, tool count and what
-  it's doing right now (`editing AppDelegate.swift`, `$ Run tests`,
-  `agent: review diff`), from a `PreToolUse` hook.
+- **Live detail while Claude works.** The main bar just says
+  `working 1m 05s`; Clawd's session list shows each session's current
+  action, time and tool count (`editing AppDelegate.swift`,
+  `$ Run tests`, `agent: review diff`), from a `PreToolUse` hook.
 - **Clawd and your sessions.** Clawd, the Claude Code mascot, sits on the
-  bar with a count of live sessions. He blinks, walks while Claude works,
-  and hops when it's done. Tap him for the session list; tap a session to
-  select its exact tab in Terminal.app or iTerm2 (other terminals just
-  come forward). The first jump asks for Automation access.
+  bar with a count of live sessions. He blinks, walks in place while
+  Claude works, and hops when it's done. While Claude is quiet he wanders
+  the open space on the bar and hops now and then. Tap him for the session list; tap a session to
+  select its exact tab in Terminal.app or iTerm2, matched by tty (other
+  terminals just come forward). The first jump asks for Automation access.
 - **`↺ reset`** runs `/limit-reset`, Claude Code's command for using an
   available limit reset. Claude Code asks you to confirm before spending it.
 - **`☾ night`** sends your overnight-run prompt (`nightPrompt` in the config).

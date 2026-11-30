@@ -37,9 +37,15 @@ a.lastDone = (now, 30)
 assert(Activity.overall([a, b]) == .done(at: now, took: 30))
 a.workingSince = now.addingTimeInterval(-65); a.tools = 3; a.action = "reading x"; a.actionAt = now.addingTimeInterval(-1)
 b.workingSince = now.addingTimeInterval(-5); b.action = "editing y"; b.actionAt = now
-assert(Activity.overall([a, b]).text(now: now) == "working 5s · beta: editing y")
+// main bar just says working, timed from the longest turn; the list has the detail
+assert(Activity.overall([a, b]).text(now: now) == "working 1m 05s")
+assert(b.summary(now: now) == "✳ beta · editing y · 5s")
+assert(a.summary(now: now) == "✳ alpha · reading x · 1m 05s · 3⚒")
+b.action = String(repeating: "x", count: 50)
+assert(b.summary(now: now).contains("xxx… · 5s"))
 a.needsYou = true
 assert(Activity.overall([a, b]) == .needsYou)
-assert(Activity.working(since: now.addingTimeInterval(-65), action: nil, tools: 0).text(now: now) == "working 1m 05s · thinking")
+b.action = nil
+assert(b.summary(now: now) == "✳ beta · thinking · 5s")
 
 print("all checks passed")

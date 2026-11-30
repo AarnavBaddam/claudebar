@@ -5,12 +5,12 @@ import AppKit
 ///   tray (always):  a Claude pet next to the Control Strip. Tap it to expand.
 ///
 ///   full bar, covering the whole Touch Bar:
-///   idle:        [pet] [status] [limits] [Clawd 3]   [skills…] [board] [reset] [night] [⚡ skip]
+///   idle:        [pet] [status] [limits] [3 Clawd roaming…] [‹swipe› skills… board reset night ⚡ skip]
 ///   permission:  [pet] [message]             [Allow Once] [Always Allow] [Reject]
-///   sessions:    [pet] [Clawd 3] [✳ proj-a] [✓ proj-b] [· proj-c]
+///   sessions:    [pet] [3 Clawd] [‹swipe› ✳ proj-a · editing x · 1m] [✓ proj-b · done 9:41] …
 ///
 /// Tapping the pet in the full bar collapses it back to the tray; tapping
-/// Clawd opens and closes the sessions list. MacBooks with a Touch Bar
+/// Clawd opens and closes the sessions list. Button rows scroll with a swipe. MacBooks with a Touch Bar
 /// from 2020 on have a physical Esc key, so the bar draws none.
 final class TouchBarController: NSObject, NSTouchBarDelegate {
     enum Mode: Equatable {
@@ -97,21 +97,22 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         case .idle:
             var ids: [NSTouchBarItem.Identifier] = [.pet, .status, .limits]
             if config.showUsage { ids.append(.usage) }
-            ids += [.clawd, .flexibleSpace, .skills, .board, .reset, .night]
-            if config.offerSkipPermissions { ids.append(.skipPermissions) }
-            bar.defaultItemIdentifiers = ids
+            // Clawd takes whatever space is left and roams it.
+            bar.defaultItemIdentifiers = ids + [.clawd, .actions]
         case .permission:
             bar.defaultItemIdentifiers = [.pet, .permissionMessage, .flexibleSpace,
                                           .allowOnce, .alwaysAllow, .reject]
         case .sessions:
-            bar.defaultItemIdentifiers = [.pet, .clawd, .sessionList, .flexibleSpace]
+            bar.defaultItemIdentifiers = [.pet, .clawd, .sessionList]
         }
+        clawd.roams = mode == .idle
 
         SystemModalTouchBar.present(bar, trayIdentifier: .trayPet)
         presentedBar = bar
         // Ticks the "working 1m 05s" clock and re-reads limits while visible.
         clock = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             self?.refreshLabels()
+            self?.refreshSessionTitles()
         }
     }
 
@@ -121,6 +122,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     }
 
     private func dismissBar() {
+        clawd.roams = false
         clock?.invalidate()
         clock = nil
         if let bar = presentedBar {
@@ -154,21 +156,65 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         if sessions.isEmpty {
             stack.addArrangedSubview(label("no Claude sessions"))
         }
-        // shortcut: no scrolling; past ~6 sessions the rest are clipped.
         for (index, session) in sessions.enumerated() {
-            let (symbol, color): (String, NSColor?) = {
-                switch session.activity {
-                case .working: return ("✳", ClaudeLogo.coral.withAlphaComponent(0.55))
-                case .needsYou: return ("!", NSColor.systemOrange.withAlphaComponent(0.6))
-                case .done: return ("✓", NSColor.systemGreen.withAlphaComponent(0.45))
-                case .ready, .noSession: return ("·", nil)
-                }
-            }()
-            let b = NSButton(title: "\(symbol) \(session.name)", target: self, action: #selector(jump(_:)))
+            let b = NSButton(title: session.summary(), target: self, action: #selector(jump(_:)))
             b.tag = index
-            b.bezelColor = color
+            switch session.activity {
+            case .working: b.bezelColor = ClaudeLogo.coral.withAlphaComponent(0.55)
+            case .needsYou: b.bezelColor = NSColor.systemOrange.withAlphaComponent(0.6)
+            case .done: b.bezelColor = NSColor.systemGreen.withAlphaComponent(0.45)
+            case .ready, .noSession: break
+            }
             stack.addArrangedSubview(b)
         }
+    }
+
+    /// Ticks each working session's clock without rebuilding the buttons.
+    private func refreshSessionTitles() {
+        guard let stack = sessionStack else { return }
+        for case let b as NSButton in stack.arrangedSubviews where sessions.indices.contains(b.tag) {
+            b.title = sessions[b.tag].summary()
+        }
+    }
+
+    /// A horizontal row of buttons you can swipe through. The row sizes
+    /// itself with Auto Layout once it's on the bar: Touch Bar buttons are
+    /// wider than the same buttons measured off-screen.
+    private func scrollingRow(_ stack: NSStackView, maxWidth: CGFloat?) -> NSScrollView {
+        let scroll = NSScrollView()
+        scroll.drawsBackground = false
+        scroll.hasHorizontalScroller = false
+        scroll.verticalScrollElasticity = .none
+        scroll.horizontalScrollElasticity = .allowed
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        scroll.documentView = stack
+        let clip = scroll.contentView
+        var constraints = [
+            stack.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
+            stack.topAnchor.constraint(equalTo: clip.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: clip.bottomAnchor),
+            // Never wider than the buttons themselves.
+            scroll.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor),
+        ]
+        if let maxWidth = maxWidth {
+            // Show what fits; swipe for the rest.
+            constraints.append(scroll.widthAnchor.constraint(lessThanOrEqualToConstant: maxWidth))
+            let preferred = scroll.widthAnchor.constraint(equalToConstant: maxWidth)
+            preferred.priority = .defaultHigh
+            constraints.append(preferred)
+        } else {
+            scroll.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        }
+        NSLayoutConstraint.activate(constraints)
+        return scroll
+    }
+
+    private func row() -> NSStackView {
+        let stack = NSStackView()
+        stack.orientation = .horizontal
+        stack.spacing = 8
+        stack.alignment = .centerY
+        return stack
     }
 
     // MARK: - NSTouchBarDelegate
@@ -185,9 +231,8 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         case .status:
             let field = label(activity.text())
             field.lineBreakMode = .byTruncatingTail
-            // Long tool descriptions truncate instead of pushing buttons off.
-            field.widthAnchor.constraint(lessThanOrEqualToConstant: 330).isActive = true
-            field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            // Fixed width, so Clawd's patch doesn't twitch as the clock ticks.
+            field.widthAnchor.constraint(equalToConstant: 175).isActive = true
             statusLabel = field
             refreshLabels()
             return wrap(field, identifier)
@@ -203,38 +248,29 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             return usageLabel.map { wrap($0, identifier) }
 
         case .sessionList:
-            let stack = NSStackView()
-            stack.orientation = .horizontal
-            stack.spacing = 8
+            let stack = row()
             sessionStack = stack
             rebuildSessionButtons()
-            return wrap(stack, identifier)
+            return wrap(scrollingRow(stack, maxWidth: nil), identifier)
 
-        case .skills:
-            // One button per configured skill, side by side.
-            let stack = NSStackView()
-            stack.orientation = .horizontal
-            stack.spacing = 8
+        case .actions:
+            // Skills, then the fixed buttons, in one swipeable row.
+            let stack = row()
             for skill in config.skills {
                 let b = NSButton(title: skill, target: self, action: #selector(runSkill(_:)))
                 b.bezelColor = NSColor.darkGray
                 stack.addArrangedSubview(b)
             }
-            return wrap(stack, identifier)
-
-        case .board:
-            return button(identifier, title: "▦ board", action: #selector(openBoard))
-
-        case .reset:
-            return button(identifier, title: "↺ reset", action: #selector(useLimitReset))
-
-        case .night:
-            let item = button(identifier, title: "☾ night", action: #selector(startNightProtocol))
-            (item.view as? NSButton)?.bezelColor = NSColor(srgbRed: 0.18, green: 0.2, blue: 0.42, alpha: 1)
-            return item
-
-        case .skipPermissions:
-            return button(identifier, title: "⚡ skip", action: #selector(startSkipPermissionsSession))
+            stack.addArrangedSubview(NSButton(title: "▦ board", target: self, action: #selector(openBoard)))
+            stack.addArrangedSubview(NSButton(title: "↺ reset", target: self, action: #selector(useLimitReset)))
+            let night = NSButton(title: "☾ night", target: self, action: #selector(startNightProtocol))
+            night.bezelColor = NSColor(srgbRed: 0.18, green: 0.2, blue: 0.42, alpha: 1)
+            stack.addArrangedSubview(night)
+            if config.offerSkipPermissions {
+                stack.addArrangedSubview(NSButton(title: "⚡ skip", target: self,
+                                                  action: #selector(startSkipPermissionsSession)))
+            }
+            return wrap(scrollingRow(stack, maxWidth: 420), identifier)
 
         case .permissionMessage:
             guard case let .permission(message) = mode else { return nil }
@@ -342,11 +378,7 @@ private extension NSTouchBarItem.Identifier {
     static let limits = Self("dev.claudebar.limits")
     static let usage = Self("dev.claudebar.usage")
     static let sessionList = Self("dev.claudebar.sessions")
-    static let skills = Self("dev.claudebar.skills")
-    static let board = Self("dev.claudebar.board")
-    static let reset = Self("dev.claudebar.reset")
-    static let night = Self("dev.claudebar.night")
-    static let skipPermissions = Self("dev.claudebar.skip-permissions")
+    static let actions = Self("dev.claudebar.actions")
     static let permissionMessage = Self("dev.claudebar.permission.message")
     static let allowOnce = Self("dev.claudebar.permission.allow-once")
     static let alwaysAllow = Self("dev.claudebar.permission.always-allow")

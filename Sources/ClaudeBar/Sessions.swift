@@ -26,6 +26,21 @@ struct Session {
         cwd.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "session"
     }
 
+    /// One line for the session list: "✳ claudebar · editing AppDelegate.swift".
+    func summary(now: Date = Date()) -> String {
+        switch activity {
+        case let .working(since, action, tools):
+            let detail = action ?? "thinking"
+            let clipped = detail.count > 34 ? detail.prefix(33) + "…" : Substring(detail)
+            return "✳ \(name) · \(clipped) · \(Activity.elapsed(now.timeIntervalSince(since)))" +
+                (tools > 0 ? " · \(tools)⚒" : "")
+        case .needsYou: return "! \(name) · needs you"
+        case let .done(at, _):
+            return "✓ \(name) · done \(DateFormatter.localizedString(from: at, dateStyle: .none, timeStyle: .short))"
+        case .ready, .noSession: return "· \(name)"
+        }
+    }
+
     var activity: Activity {
         if needsYou { return .needsYou }
         if let since = workingSince { return .working(since: since, action: action, tools: tools) }
@@ -63,15 +78,13 @@ enum Activity: Equatable {
     case working(since: Date, action: String?, tools: Int)
     case done(at: Date, took: TimeInterval?)
 
-    /// Needs-you beats working beats done. While working, describes the
-    /// session that did something most recently.
+    /// Needs-you beats working beats done. Working counts from the
+    /// longest-running turn; per-session detail lives in the session list.
     static func overall(_ sessions: [Session]) -> Activity {
         if sessions.isEmpty { return .noSession }
         if sessions.contains(where: { $0.needsYou }) { return .needsYou }
-        let working = sessions.filter { $0.workingSince != nil }
-        if let busiest = working.max(by: { ($0.actionAt ?? $0.workingSince!) < ($1.actionAt ?? $1.workingSince!) }) {
-            let action = busiest.action.map { working.count > 1 ? "\(busiest.name): \($0)" : $0 }
-            return .working(since: busiest.workingSince!, action: action, tools: busiest.tools)
+        if let since = sessions.compactMap({ $0.workingSince }).min() {
+            return .working(since: since, action: nil, tools: 0)
         }
         if let done = sessions.compactMap({ $0.lastDone }).max(by: { $0.at < $1.at }) {
             return .done(at: done.at, took: done.took)
@@ -93,11 +106,8 @@ enum Activity: Equatable {
         case .noSession: return "no session"
         case .ready: return "ready"
         case .needsYou: return "needs you"
-        case let .working(since, action, tools):
-            var parts = ["working \(Self.elapsed(now.timeIntervalSince(since)))"]
-            if tools > 0 { parts.append(tools == 1 ? "1 tool" : "\(tools) tools") }
-            parts.append(action ?? "thinking")
-            return parts.joined(separator: " · ")
+        case let .working(since, _, _):
+            return "working \(Self.elapsed(now.timeIntervalSince(since)))"
         case let .done(at, took):
             let time = DateFormatter.localizedString(from: at, dateStyle: .none, timeStyle: .short)
             return "✓ done \(time)" + (took.map { " · \(Self.elapsed($0))" } ?? "")

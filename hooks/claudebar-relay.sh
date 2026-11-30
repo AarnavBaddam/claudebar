@@ -14,12 +14,11 @@ payload=$(cat)
 # Tag the event with the terminal tab (tty) and app running this session,
 # so tapping a session on the Touch Bar can jump straight to it. The hook
 # itself has no tty; the `claude` process up the parent chain does.
-# PreToolUse fires on every tool call, so it skips the lookup; the
-# session's other events carry it.
+# Every event does the lookup: after ClaudeBar restarts, a session mid-turn
+# only sends PreToolUse, and it still needs to be jumpable.
 tty=""
 pid=$$
-case "$payload" in *'"hook_event_name":"PreToolUse"'*) pid=1 ;; esac
-[ "$pid" -gt 1 ] && for _ in 1 2 3 4 5 6 7 8; do
+for _ in 1 2 3 4 5 6 7 8; do
   t=$(ps -o tty= -p "$pid" 2>/dev/null | tr -d ' ')
   if [ -n "$t" ] && [ "$t" != "??" ]; then tty="/dev/$t"; break; fi
   pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')

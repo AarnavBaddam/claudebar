@@ -10,9 +10,10 @@ import QuartzCore
 ///
 /// Each block character is 2x2 quadrant pixels, and a terminal cell is
 /// twice as tall as it is wide, so each pixel here is 1 wide by 2 tall.
-/// He blinks while idle, walks while Claude works, jiggles when Claude
-/// needs you and hops when it's done. A count of live sessions sits next
-/// to him; tap him to see them.
+/// He blinks while idle, walks in place while Claude works, jiggles when
+/// Claude needs you and hops when it's done. With `roams` on and nothing
+/// busy, he wanders the open space and hops now and then. A count of live
+/// sessions sits beside him; tap him to see them.
 final class ClawdView: NSView {
     var onTap: (() -> Void)?
 
@@ -22,6 +23,24 @@ final class ClawdView: NSView {
 
     var count: Int = 0 {
         didSet { countLayer.string = "\(count)" }
+    }
+
+    /// Fill the free space and wander it while Claude is quiet.
+    var roams = false {
+        didSet {
+            guard roams != oldValue else { return }
+            setContentHuggingPriority(roams ? .defaultLow : .required, for: .horizontal)
+            invalidateIntrinsicContentSize()
+            wanderTimer?.invalidate()
+            wanderTimer = nil
+            if roams {
+                wanderTimer = Timer.scheduledTimer(withTimeInterval: 2.6, repeats: true) { [weak self] _ in
+                    self?.wander()
+                }
+            } else {
+                moveSprite(to: Self.home, duration: 0)
+            }
+        }
     }
 
     /// Rows top to bottom; "e" marks an eye (a hole the eyelids cover when he
@@ -40,6 +59,9 @@ final class ClawdView: NSView {
     private let legsA = CALayer()
     private let legsB = CALayer()
     private let countLayer = CATextLayer()
+    private var wanderTimer: Timer?
+    /// Sprite's left edge when he's not roaming: just right of the count.
+    private static let home: CGFloat = 18
 
     private static var spriteSize: CGSize {
         CGSize(width: CGFloat(grid[0].count) * px, height: CGFloat(grid.count) * px * 2)
@@ -47,11 +69,11 @@ final class ClawdView: NSView {
 
     init() {
         let sprite = Self.spriteSize
-        super.init(frame: NSRect(x: 0, y: 0, width: sprite.width + 18, height: 30))
+        super.init(frame: NSRect(x: 0, y: 0, width: Self.home + sprite.width, height: 30))
         wantsLayer = true
 
         let y0 = (30 - sprite.height) / 2
-        body.frame = CGRect(x: 0, y: y0, width: sprite.width, height: sprite.height)
+        body.frame = CGRect(x: Self.home, y: y0, width: sprite.width, height: sprite.height)
         for layer in [eyelids, legsA, legsB] {
             layer.frame = body.bounds
             body.addSublayer(layer)
@@ -81,7 +103,7 @@ final class ClawdView: NSView {
         }
         layer?.addSublayer(body)
 
-        countLayer.frame = CGRect(x: sprite.width + 4, y: 6, width: 14, height: 18)
+        countLayer.frame = CGRect(x: 0, y: 6, width: 14, height: 18)
         countLayer.fontSize = 14
         countLayer.font = NSFont.monospacedDigitSystemFont(ofSize: 14, weight: .medium)
         countLayer.foregroundColor = NSColor.white.cgColor
@@ -100,7 +122,51 @@ final class ClawdView: NSView {
     }
 
     override var intrinsicContentSize: NSSize {
-        NSSize(width: Self.spriteSize.width + 18, height: 30)
+        // Roaming, ask for a strip of open space; the bar may give more.
+        NSSize(width: Self.home + Self.spriteSize.width + (roams ? 120 : 0), height: 30)
+    }
+
+    override func layout() {
+        super.layout()
+        // Keep him inside if the space shrank under him.
+        if body.frame.maxX > bounds.maxX { moveSprite(to: max(Self.home, bounds.maxX - body.frame.width), duration: 0) }
+    }
+
+    /// One step of roaming: stroll somewhere or hop. Busy Claude, busy Clawd:
+    /// he only roams while nothing is working or waiting on you.
+    private func wander() {
+        guard roams, mood == .idle || mood == .done else { return }
+        let maxX = bounds.width - body.frame.width
+        guard maxX > Self.home + 10 else { return }
+        if Double.random(in: 0..<1) < 0.3 {
+            body.add(Self.keyframes("transform.translation.y", [0, 6, 0], duration: 0.45, repeats: false), forKey: "hop")
+            return
+        }
+        let target = CGFloat.random(in: Self.home...maxX)
+        let distance = abs(target - body.frame.minX)
+        let duration = Double(distance / 28) // a stroll, ~28pt/s
+        walkLegs(for: duration)
+        moveSprite(to: target, duration: duration)
+    }
+
+    private func moveSprite(to x: CGFloat, duration: Double) {
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(duration)
+        CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .linear))
+        CATransaction.setDisableActions(duration == 0)
+        body.frame.origin.x = x
+        CATransaction.commit()
+    }
+
+    private func walkLegs(for duration: Double) {
+        for (legs, phase) in [(legsA, [Float(1), 0]), (legsB, [Float(0), 1])] {
+            let step = CAKeyframeAnimation(keyPath: "opacity")
+            step.values = phase
+            step.calculationMode = .discrete
+            step.duration = 0.4
+            step.repeatDuration = duration
+            legs.add(step, forKey: "stroll")
+        }
     }
 
     @objc private func tapped() {
@@ -142,11 +208,12 @@ final class ClawdView: NSView {
         }
     }
 
-    private static func keyframes(_ keyPath: String, _ values: [CGFloat], duration: Double) -> CAKeyframeAnimation {
+    private static func keyframes(_ keyPath: String, _ values: [CGFloat], duration: Double,
+                                  repeats: Bool = true) -> CAKeyframeAnimation {
         let a = CAKeyframeAnimation(keyPath: keyPath)
         a.values = values
         a.duration = duration
-        a.repeatCount = .infinity
+        a.repeatCount = repeats ? .infinity : 1
         return a
     }
 }
