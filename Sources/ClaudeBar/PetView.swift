@@ -25,7 +25,7 @@ final class PetView: NSView {
 
     init(side: CGFloat = 30) {
         self.side = side
-        super.init(frame: NSRect(x: 0, y: 0, width: side + 6, height: 30))
+        super.init(frame: NSRect(x: 0, y: 0, width: side * 0.8 + 4, height: 30))
         wantsLayer = true
         logo.contents = ClaudeLogo.cgImage(points: side)
         logo.contentsScale = 2
@@ -46,7 +46,7 @@ final class PetView: NSView {
     }
 
     override var intrinsicContentSize: NSSize {
-        NSSize(width: side + 6, height: 30)
+        NSSize(width: side * 0.8 + 4, height: 30) // the logo plus a hair of room for the badge
     }
 
     override func layout() {

@@ -46,7 +46,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     private var sessions: [Session] = []
     private var usageLabel: NSTextField?
     private var statusLabel: NSTextField?
-    private var limitsLabel: NSTextField?
+    private let limitsView = LimitsView()
     private var sessionStack: NSStackView?
     private var clock: Timer?
 
@@ -125,20 +125,26 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
 
     private func refreshLabels() {
         if let status = statusLabel {
-            status.stringValue = activity.text()
+            let color: NSColor
             switch activity {
-            case .done: status.textColor = .systemGreen
-            case .needsYou: status.textColor = .systemOrange
-            case .working: status.textColor = ClaudeLogo.coral
-            case .noSession, .ready: status.textColor = .secondaryLabelColor
+            case .done: color = .systemGreen
+            case .needsYou: color = .systemOrange
+            case .working: color = ClaudeLogo.coral
+            case .noSession, .ready: color = .secondaryLabelColor
             }
+            let font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
+            let (top, bottom) = activity.lines()
+            let tight = NSMutableParagraphStyle()
+            tight.maximumLineHeight = 13
+            let text = NSMutableAttributedString(string: top, attributes: [.font: font, .foregroundColor: color])
+            if let bottom = bottom {
+                text.append(NSAttributedString(string: "\n" + bottom,
+                                               attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor]))
+            }
+            text.addAttribute(.paragraphStyle, value: tight, range: NSRange(location: 0, length: text.length))
+            status.attributedStringValue = text
         }
-        if let limits = limitsLabel {
-            let reading = Limits.read(path: config.limitsFile)
-            limits.stringValue = reading?.text ?? "limits –"
-            let worst = reading?.worst ?? 0
-            limits.textColor = worst >= 90 ? .systemRed : worst >= 75 ? .systemOrange : .secondaryLabelColor
-        }
+        limitsView.reading = Limits.read(path: config.limitsFile)
     }
 
     private func rebuildSessionButtons() {
@@ -154,7 +160,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             case .working: b.bezelColor = ClaudeLogo.coral.withAlphaComponent(0.55)
             case .needsYou: b.bezelColor = NSColor.systemOrange.withAlphaComponent(0.6)
             case .done: b.bezelColor = NSColor.systemGreen.withAlphaComponent(0.45)
-            case .ready, .noSession: break
+            case .ready, .noSession: b.bezelColor = ClaudeLogo.coral.withAlphaComponent(0.55)
             }
             stack.addArrangedSubview(b)
         }
@@ -220,19 +226,19 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     /// gap is ours: fixed, even, and nothing shifts as text changes.
     private func fullBar(for mode: Mode) -> NSView {
         statusLabel = nil
-        limitsLabel = nil
         usageLabel = nil
         sessionStack = nil
         var views: [NSView] = [barPet]
 
         switch mode {
         case .idle:
-            let status = fixed(label(activity.text()), width: 112)
+            let status = fixed(label(""), width: 54)
+            status.maximumNumberOfLines = 2
+            // Two lines must stay inside the 30pt bar, or the bar drops the item.
+            status.heightAnchor.constraint(equalToConstant: 28).isActive = true
             statusLabel = status
             views.append(status)
-            let limits = fixed(label(""), width: 112)
-            limitsLabel = limits
-            views.append(limits)
+            views.append(limitsView)
             if config.showUsage {
                 let usage = fixed(label(usageTracker.summary), width: 96)
                 usage.textColor = .tertiaryLabelColor
@@ -268,18 +274,26 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         bar.orientation = .horizontal
         bar.alignment = .centerY
         bar.distribution = .fill
-        bar.spacing = 14
+        // Tight left cluster (logo, status, limits, Clawd); a wider gap
+        // before the buttons.
+        bar.spacing = 6
+        bar.setCustomSpacing(12, after: clawd)
         bar.detachesHiddenViews = false
-        for view in views where view !== clawd && view.contentHuggingPriority(for: .horizontal) > .defaultLow {
+        // Exactly one view soaks up spare space; everything else keeps its width.
+        let flexible: NSView? = mode == .sessions ? views.last : mode == .idle ? clawd : views.dropFirst().first
+        for view in views where view !== flexible {
             view.setContentHuggingPriority(.required, for: .horizontal)
         }
-        // shortcut: assumes the 2008px-wide Touch Bar of 2016–2020 MacBook Pros
-        // with a physical Esc; measure the bar if a model ever differs.
+        flexible?.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        // shortcut: the system centers this item in a ~954pt region on the
+        // 2008px Touch Bar; 936 starts it near the left edge. Measure again
+        // if a model ever differs.
         bar.widthAnchor.constraint(equalToConstant: Self.barWidth).isActive = true
+        bar.heightAnchor.constraint(equalToConstant: 30).isActive = true
         return bar
     }
 
-    private static let barWidth: CGFloat = 990
+    private static let barWidth: CGFloat = 936
 
     private func fixed(_ field: NSTextField, width: CGFloat) -> NSTextField {
         field.lineBreakMode = .byTruncatingTail

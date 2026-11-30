@@ -101,6 +101,18 @@ enum Activity: Equatable {
         }
     }
 
+    /// The status stacked in two short lines, like the limits beside it.
+    func lines(now: Date = Date()) -> (top: String, bottom: String?) {
+        switch self {
+        case .noSession: return ("no", "session")
+        case .ready: return ("ready", nil)
+        case .needsYou: return ("needs", "you")
+        case let .working(since, _, _): return ("working", Self.elapsed(now.timeIntervalSince(since)))
+        case let .done(at, _):
+            return ("✓ done", DateFormatter.localizedString(from: at, dateStyle: .none, timeStyle: .short))
+        }
+    }
+
     func text(now: Date = Date()) -> String {
         switch self {
         case .noSession: return "no session"

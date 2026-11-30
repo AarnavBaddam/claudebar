@@ -11,9 +11,10 @@ Tap the pet, or type `claude` in your terminal, and the Claude bar takes
 over the whole Touch Bar:
 
 ```
-┌────┬────────────────┬─────────────────┬──────────────────────┬────────────────────────────────────────┐
-│ ✳  │ working 1m 05s │ 5h 50% · 7d 92% │ 3   ▟█▙ →  (roaming)  │ /ponytail-audit ▦ board ↺ reset ☾ night ‹swipe› │
-└────┴────────────────┴─────────────────┴──────────────────────┴────────────────────────────────────────┘
+┌────┬─────────┬──────────────────┬──────────────────────┬─────────────────────────────────────────────────┐
+│ ✳  │ working │ 7d ██████████ 96% │ 3   ▟█▙ →  (roaming)  │ /ponytail-audit ▦ board ↺ reset ☾ night ‹swipe› │
+│    │ 1m 05s  │ 5h ████████░░ 83% │                      │                                                 │
+└────┴─────────┴──────────────────┴──────────────────────┴─────────────────────────────────────────────────┘
 ```
 
 Tap the pet in the bar to collapse it back to the Control Strip. Tap
@@ -59,7 +60,8 @@ goes back to normal.
 - **Done notifications.** The status reads `✓ done 9:41 PM · 3m 12s`
   when a turn ends, and you get a macOS notification if you're not
   looking at your terminal.
-- **Your plan limits**: 5-hour and 7-day usage, orange at 75%, red at 90%
+- **Your plan limits**, stacked like claude-hud: weekly on top, 5-hour
+  below, each with a small bar. Green, then orange at 75%, red at 90%
   (see *Limits* below).
 - **`▦ board`** rebuilds and opens the ponytail plugin's
   band task board from its CSV ledgers.

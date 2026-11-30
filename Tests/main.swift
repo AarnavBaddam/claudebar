@@ -9,12 +9,13 @@ func at(_ ago: TimeInterval) -> String {
 }
 func reading(_ json: String) -> Limits.Reading? { Limits.parse(Data(json.utf8), now: now) }
 
-// fresh reading shows both windows; worst drives the color
-assert(reading(#"{"five_hour":13,"seven_day":87.4,"at":"\#(at(60))"}"#) == .init(text: "5h 13% · 7d 87%", worst: 87.4))
+// fresh reading has both windows
+assert(LimitsView.color(for: 74) == .systemGreen && LimitsView.color(for: 75) == .systemOrange && LimitsView.color(for: 90) == .systemRed)
+assert(reading(#"{"five_hour":13,"seven_day":87.4,"at":"\#(at(60))"}"#) == .init(fiveHour: 13, sevenDay: 87.4))
 // a five-hour reading older than five hours has reset
-assert(reading(#"{"five_hour":95,"seven_day":40,"at":"\#(at(6 * 3600))"}"#) == .init(text: "5h – · 7d 40%", worst: 40))
+assert(reading(#"{"five_hour":95,"seven_day":40,"at":"\#(at(6 * 3600))"}"#) == .init(fiveHour: nil, sevenDay: 40))
 // nulls and garbage
-assert(reading(#"{"five_hour":null,"seven_day":null}"#) == .init(text: "5h – · 7d –", worst: 0))
+assert(reading(#"{"five_hour":null,"seven_day":null}"#) == .init(fiveHour: nil, sevenDay: nil))
 assert(reading("not json") == nil)
 
 assert(Activity.elapsed(5) == "5s")
@@ -59,5 +60,9 @@ let ps = """
 let found = SessionScanner.parse(ps)
 assert(found.map(\.pid) == [79674, 85219])
 assert(found.map(\.tty) == ["/dev/ttys000", "/dev/ttys005"])
+
+// the stacked status column
+assert(Activity.working(since: now.addingTimeInterval(-65), action: nil, tools: 0).lines(now: now) == ("working", "1m 05s"))
+assert(Activity.ready.lines(now: now) == ("ready", nil))
 
 print("all checks passed")
