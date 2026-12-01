@@ -16,6 +16,10 @@ struct Session {
     var tools = 0
     var lastDone: (at: Date, took: TimeInterval?)?
     var needsYou = false
+    /// A name you or Claude gave the session, from Claude Code's registry.
+    var title: String?
+    /// When the last hook event for this session arrived.
+    var hookAt: Date?
 
     init(id: String, started: Date = Date()) {
         self.id = id
@@ -23,7 +27,29 @@ struct Session {
     }
 
     var name: String {
-        cwd.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "session"
+        title ?? cwd.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "session"
+    }
+
+    /// Applies Claude Code's own status for the session ("busy", "waiting",
+    /// "idle", "shell"). Hooks carry the detail and usually arrive first, so
+    /// the registry only wins when it changed after the last hook event: that
+    /// fixes a missed Stop, a turn that started before ClaudeBar, a crash.
+    mutating func reconcile(status: String?, at: Date?) {
+        guard let status = status, let at = at, hookAt.map({ at > $0 }) ?? true else { return }
+        switch status {
+        case "busy":
+            needsYou = false
+            if workingSince == nil { workingSince = at }
+        case "waiting":
+            needsYou = true
+        default:
+            needsYou = false
+            if let since = workingSince {
+                lastDone = (at, at.timeIntervalSince(since))
+                workingSince = nil
+                action = nil
+            }
+        }
     }
 
     /// One line for the session list: "✳ claudebar · editing AppDelegate.swift".

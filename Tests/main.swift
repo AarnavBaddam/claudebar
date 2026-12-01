@@ -49,17 +49,36 @@ assert(Activity.overall([a, b]) == .needsYou)
 b.action = nil
 assert(b.summary(now: now) == "✳ beta · thinking · 5s")
 
-// session scan keeps interactive claude processes on a tty, skips helpers
-let ps = """
-60264 1 ??       claude bg-pty-host --bg-pty-host /tmp/x
-79674 78963 ttys000  claude
-62994 62991 ttys001  claude bg-spare --bg-spare /tmp/y
-85219 85000 ttys005  /Users/me/.local/bin/claude --dangerously-skip-permissions
-90000 1 ttys006  vim claude.md
-"""
-let found = SessionScanner.parse(ps)
-assert(found.map(\.pid) == [79674, 85219])
-assert(found.map(\.tty) == ["/dev/ttys000", "/dev/ttys005"])
+// one session done, another still working: the bar says working
+var c = Session(id: "c", started: now); c.lastDone = (now, 10)
+var d = Session(id: "d", started: now); d.workingSince = now.addingTimeInterval(-5)
+assert(Activity.overall([c, d]).text(now: now) == "working 5s")
+
+// the session list comes from Claude Code's registry files
+func entry(_ json: String) -> SessionScanner.Found? { SessionScanner.parse(Data(json.utf8)) }
+let reg = entry(#"{"pid":66887,"sessionId":"s1","cwd":"/p/alpha","startedAt":1800000000000,"kind":"interactive","name":"alpha-ad","nameSource":"derived","status":"busy","statusUpdatedAt":1800000005000}"#)
+assert(reg?.pid == 66887 && reg?.sessionId == "s1" && reg?.status == "busy")
+assert(reg?.title == nil) // derived names fall back to the folder
+assert(reg?.statusAt == now.addingTimeInterval(5))
+assert(entry(#"{"pid":1,"sessionId":"s2","startedAt":1,"kind":"interactive","name":"Night run","nameSource":"auto"}"#)?.title == "Night run")
+assert(entry(#"{"pid":4,"sessionId":"s4","startedAt":1,"kind":"bg"}"#) == nil) // background sessions aren't listed
+assert(entry(#"{"pid":2,"sessionId":"s3","startedAt":1,"kind":"daemon"}"#) == nil)
+assert(entry(#"{"pid":3}"#) == nil)
+assert(entry("not json") == nil)
+
+// the registry corrects hook state only when it changed after the last hook
+var e = Session(id: "e", started: now)
+e.reconcile(status: "busy", at: now) // a turn that started before ClaudeBar
+assert(e.activity == .working(since: now, action: nil, tools: 0))
+e.hookAt = now.addingTimeInterval(10)
+e.reconcile(status: "idle", at: now.addingTimeInterval(5)) // stale: the hook is newer
+assert(e.workingSince == now)
+e.reconcile(status: "idle", at: now.addingTimeInterval(20)) // a missed Stop
+assert(e.activity == .done(at: now.addingTimeInterval(20), took: 20))
+e.reconcile(status: "waiting", at: now.addingTimeInterval(30))
+assert(e.activity == .needsYou)
+e.reconcile(status: "busy", at: now.addingTimeInterval(40))
+assert(!e.needsYou && e.workingSince == now.addingTimeInterval(40))
 
 // the stacked status column
 assert(Activity.working(since: now.addingTimeInterval(-65), action: nil, tools: 0).lines(now: now) == ("working", "1m 05s"))

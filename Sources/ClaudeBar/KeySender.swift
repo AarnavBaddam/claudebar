@@ -13,7 +13,10 @@ enum KeySender {
     @discardableResult
     static func ensureTrusted() -> Bool {
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        return AXIsProcessTrustedWithOptions(options)
+        let trusted = AXIsProcessTrustedWithOptions(options)
+        // Without it every button's keystrokes are silently dropped; this shows why in Console.
+        NSLog("ClaudeBar: Accessibility trusted = %@", trusted ? "yes" : "no")
+        return trusted
     }
 
     static func tap(_ keyCode: CGKeyCode) {
@@ -25,6 +28,7 @@ enum KeySender {
     /// Type arbitrary text using unicode key events, optionally pressing
     /// Return afterwards. Works regardless of keyboard layout.
     static func type(_ text: String, pressReturn: Bool = false) {
+        NSLog("ClaudeBar: typing %d chars (return=%d) trusted=%d", text.count, pressReturn, AXIsProcessTrusted())
         let source = CGEventSource(stateID: .hidSystemState)
         // CGEvent caps the unicode payload, so send in small chunks.
         for chunk in text.chunked(into: 16) {

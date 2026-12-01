@@ -19,6 +19,10 @@ fi
 
 echo "Installing app to $APP_DEST"
 mkdir -p "$HOME/Applications" "$CLAUDEBAR_DIR" "$HOME/.claude"
+# Stop the launchd job first, or it would restart the old app mid-install.
+AGENT_LABEL="dev.claudebar.app"
+AGENT_PLIST="$HOME/Library/LaunchAgents/$AGENT_LABEL.plist"
+launchctl bootout "gui/$(id -u)/$AGENT_LABEL" 2>/dev/null || true
 pkill -x ClaudeBar 2>/dev/null && sleep 1 || true
 rm -rf "$APP_DEST"
 cp -R "$APP_SRC" "$APP_DEST"
@@ -68,8 +72,29 @@ print("  hooks registered")
 PYEOF
 
 echo
+# launchd starts ClaudeBar at login and reopens it if it crashes.
+# "Quit ClaudeBar" exits cleanly, so it stays quit until the next login.
+echo "Installing launch agent to $AGENT_PLIST"
+mkdir -p "$HOME/Library/LaunchAgents"
+cat > "$AGENT_PLIST" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$AGENT_LABEL</string>
+  <key>ProgramArguments</key><array><string>$APP_DEST/Contents/MacOS/ClaudeBar</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>StandardErrorPath</key><string>$CLAUDEBAR_DIR/claudebar.log</string>
+  <key>ProcessType</key><string>Interactive</string>
+  <key>LimitLoadToSessionType</key><string>Aqua</string>
+</dict>
+</plist>
+EOF
+
+echo
 echo "Done! Launching ClaudeBar…"
-open "$APP_DEST"
+launchctl bootstrap "gui/$(id -u)" "$AGENT_PLIST"
 echo
 echo "First-run checklist:"
 echo "  • macOS will ask for Accessibility access (needed to press keys"

@@ -38,8 +38,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         KeySender.ensureTrusted()
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
         if #available(macOS 13.0, *) {
-            // Launch at login, so the pet is always there.
-            try? SMAppService.mainApp.register()
+            // The launch agent from install.sh starts ClaudeBar at login and
+            // restarts it after a crash; a login item too would open a second copy.
+            try? SMAppService.mainApp.unregister()
         }
 
         try? FileManager.default.createDirectory(at: Config.directory,
@@ -75,9 +76,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.focusTerminal(then: action)
         }
         touchBarController.installTray()
-        // Hook events only cover sessions that do something; a process scan
-        // finds the idle ones too, and drops sessions whose process is gone.
-        scanTimer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
+        // Claude Code's session registry is the list of sessions: it finds
+        // idle ones, drops exited ones, and corrects any status a hook missed.
+        scanTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             self?.scanSessions()
         }
         scanSessions()
@@ -98,27 +99,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Hook events
 
-    private func handleHookPayload(_ data: Data) {
-        guard let event = try? JSONDecoder().decode(HookEvent.self, from: data) else {
+    private func handleHookPayload(_ data: Data, rescanned: Bool = false) {
+        guard let event = try? JSONDecoder().decode(HookEvent.self, from: data),
+              let id = event.sessionId else {
             return
         }
-        let id = event.sessionId ?? "unknown"
+        // Only sessions in Claude Code's registry are shown. A new one (or
+        // one after /clear) registers before its first hook, so rescan once;
+        // still unknown means a throwaway run like `claude -p`: ignore it.
+        guard var session = sessions[id] else {
+            if !rescanned { scanSessions { [weak self] in self?.handleHookPayload(data, rescanned: true) } }
+            return
+        }
         let now = Date()
-        // Any event proves the session is alive, even one that started
-        // before ClaudeBar did.
-        var session = sessions[id] ?? Session(id: id, started: now)
+        session.hookAt = now
         if let cwd = event.cwd { session.cwd = cwd }
         if let tty = event.tty, !tty.isEmpty { session.tty = tty }
         if let app = event.app, !app.isEmpty { session.app = app }
-        // A session found by the process scan now has a real id: merge.
-        if let tty = session.tty {
-            for (otherID, other) in sessions where otherID != id && other.tty == tty && otherID.hasPrefix("proc-") {
-                sessions[otherID] = nil
-                session.started = min(session.started, other.started)
-                session.cwd = session.cwd ?? other.cwd
-                session.app = session.app ?? other.app
-            }
-        }
 
         switch event.hookEventName {
         case "SessionStart":
@@ -173,29 +170,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshTouchBar()
     }
 
-    private func scanSessions() {
-        DispatchQueue.global(qos: .utility).async {
+    /// Serial, so scans (and hook events waiting on one) land in order.
+    private let scanQueue = DispatchQueue(label: "dev.claudebar.scan", qos: .utility)
+
+    private func scanSessions(then done: (() -> Void)? = nil) {
+        scanQueue.async {
             let found = SessionScanner.scan()
-            DispatchQueue.main.async { self.merge(found) }
+            DispatchQueue.main.async {
+                self.merge(found)
+                done?()
+            }
         }
     }
 
-    /// Adds sessions the scan found that hooks haven't told us about, and
-    /// drops sessions whose process has exited.
+    /// Makes the session list exactly the registry's live sessions, keeping
+    /// the hook detail of the ones we already knew.
     private func merge(_ found: [SessionScanner.Found]) {
-        let liveTTYs = Set(found.map(\.tty))
-        for (id, session) in sessions {
-            let gone = session.tty.map { !liveTTYs.contains($0) } ?? id.hasPrefix("proc-")
-            if gone { sessions[id] = nil }
+        let before = signature()
+        var next: [String: Session] = [:]
+        for f in found {
+            var session = sessions[f.sessionId] ?? Session(id: f.sessionId, started: f.started)
+            session.cwd = f.cwd ?? session.cwd
+            session.tty = f.tty ?? session.tty
+            session.app = session.app ?? f.app
+            session.title = f.title
+            session.reconcile(status: f.status, at: f.statusAt)
+            next[f.sessionId] = session
         }
-        for f in found where !sessions.values.contains(where: { $0.tty == f.tty }) {
-            var session = Session(id: "proc-\(f.pid)")
-            session.tty = f.tty
-            session.cwd = f.cwd
-            session.app = f.app
-            sessions[session.id] = session
-        }
-        refreshTouchBar()
+        sessions = next
+        if sessions.isEmpty { usageTracker.stop() }
+        if !sessions.values.contains(where: { $0.needsYou }) { pendingPermissionMessage = nil }
+        // Rebuilding the buttons every scan would fight your swipe.
+        if signature() != before { refreshTouchBar() }
+    }
+
+    private func signature() -> [String] {
+        sessions.values.map { "\($0.id)|\($0.name)|\($0.activity)|\($0.tty ?? "")" }.sorted()
     }
 
     private func clearPermission() {
@@ -234,6 +244,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Keystroke buttons must land in a terminal. If you tapped one from
     /// another app, bring your last terminal (or Terminal.app) forward first.
     private func focusTerminal(then action: @escaping () -> Void) {
+        NSLog("ClaudeBar: focusTerminal frontmost=%@ terminalIsFrontmost=%d lastTerminal=%@",
+              NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "nil", terminalIsFrontmost,
+              lastTerminal?.bundleIdentifier ?? "nil")
         if terminalIsFrontmost { return action() }
         if let terminal = lastTerminal, !terminal.isTerminated {
             terminal.activate()

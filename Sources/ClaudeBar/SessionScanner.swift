@@ -1,65 +1,82 @@
 import AppKit
+import Darwin
 
-/// Finds every open Claude Code session by looking at running processes,
-/// so sessions that have sat idle since ClaudeBar started still show up.
-/// Hook events only tell us about sessions that do something.
+/// Lists every open Claude Code session from Claude Code's own registry,
+/// ~/.claude/sessions/<pid>.json: one file per live session, carrying its
+/// real session id and whether it's busy, waiting on you, or idle. Hook
+/// events can be missed or come from throwaway runs; this can't.
 enum SessionScanner {
     struct Found: Equatable {
         let pid: Int32
-        let tty: String
+        let sessionId: String
         var cwd: String?
+        /// A name you or Claude gave the session; nil for derived ones.
+        var title: String?
+        let started: Date
+        /// "busy", "waiting" (needs you), "idle" or "shell".
+        var status: String?
+        var statusAt: Date?
+        var tty: String?
         var app: String?
     }
 
-    /// Interactive `claude` processes from `ps -axo pid=,ppid=,tty=,args=`
-    /// output: on a real tty, and not one of Claude's own background
-    /// helpers (`claude bg-pty-host`, `claude bg-spare`, …).
-    static func parse(_ ps: String) -> [(pid: Int32, ppid: Int32, tty: String)] {
-        ps.split(separator: "\n").compactMap { line in
-            let f = line.split(separator: " ", maxSplits: 4, omittingEmptySubsequences: true)
-            guard f.count >= 4, let pid = Int32(f[0]), let ppid = Int32(f[1]), f[2] != "??",
-                  f[3].split(separator: "/").last == "claude" else { return nil }
-            if f.count == 5, f[4].hasPrefix("bg-") { return nil }
-            return (pid, ppid, "/dev/\(f[2])")
+    static let directory = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent(".claude/sessions")
+
+    /// One registry file. Only sessions you opened in a terminal count:
+    /// background ("bg") sessions and daemon processes register too.
+    static func parse(_ data: Data) -> Found? {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let pid = (json["pid"] as? NSNumber)?.int32Value,
+              let id = json["sessionId"] as? String,
+              let startedMs = json["startedAt"] as? Double else { return nil }
+        if let kind = json["kind"] as? String, kind != "interactive" { return nil }
+        let given = (json["nameSource"] as? String).map { $0 != "derived" } ?? false
+        return Found(pid: pid, sessionId: id, cwd: json["cwd"] as? String,
+                     title: given ? json["name"] as? String : nil,
+                     started: Date(timeIntervalSince1970: startedMs / 1000),
+                     status: json["status"] as? String,
+                     statusAt: (json["statusUpdatedAt"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) })
+    }
+
+    /// Cheap (a few small files and syscalls, no subprocesses), but it
+    /// touches NSRunningApplication, so keep it off the main thread anyway.
+    static func scan() -> [Found] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        return files.filter { $0.pathExtension == "json" }.compactMap { url in
+            guard var found = (try? Data(contentsOf: url)).flatMap(parse),
+                  let info = bsdInfo(found.pid),
+                  // A crashed session leaves its file behind, and its pid can be
+                  // reused: the live process must predate the registration.
+                  TimeInterval(info.pbi_start_tvsec) <= found.started.timeIntervalSince1970 + 2
+            else { return nil }
+            found.tty = tty(info)
+            found.app = hostApp(of: Int32(info.pbi_ppid))
+            return found
         }
     }
 
-    /// Slow-ish (one lsof per session), so call it off the main thread.
-    static func scan() -> [Found] {
-        let ps = run("/bin/ps", ["-axo", "pid=,ppid=,tty=,args="])
-        var parents: [Int32: Int32] = [:]
-        for line in ps.split(separator: "\n") {
-            let f = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
-            if f.count >= 2, let pid = Int32(f[0]), let ppid = Int32(f[1]) { parents[pid] = ppid }
-        }
-        return parse(ps).map { p in
-            let cwd = run("/usr/sbin/lsof", ["-a", "-p", "\(p.pid)", "-d", "cwd", "-Fn"])
-                .split(separator: "\n").first { $0.hasPrefix("n") }.map { String($0.dropFirst()) }
-            return Found(pid: p.pid, tty: p.tty, cwd: cwd, app: hostApp(of: p.ppid, parents: parents))
-        }
+    private static func bsdInfo(_ pid: Int32) -> proc_bsdinfo? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        return proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size ? info : nil
+    }
+
+    /// The process's terminal, e.g. /dev/ttys003, or nil if it has none.
+    private static func tty(_ info: proc_bsdinfo) -> String? {
+        guard info.e_tdev != UInt32.max, let name = devname(dev_t(bitPattern: info.e_tdev), S_IFCHR)
+        else { return nil }
+        return "/dev/" + String(cString: name)
     }
 
     /// The app a process runs under: the first ancestor that's an app.
-    private static func hostApp(of pid: Int32, parents: [Int32: Int32]) -> String? {
+    private static func hostApp(of pid: Int32) -> String? {
         var pid = pid
         for _ in 0..<12 where pid > 1 {
             if let id = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier { return id }
-            guard let next = parents[pid] else { return nil }
-            pid = next
+            guard let info = bsdInfo(pid) else { return nil }
+            pid = Int32(info.pbi_ppid)
         }
         return nil
-    }
-
-    private static func run(_ path: String, _ args: [String]) -> String {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: path)
-        p.arguments = args
-        let pipe = Pipe()
-        p.standardOutput = pipe
-        p.standardError = FileHandle.nullDevice
-        guard (try? p.run()) != nil else { return "" }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
-        return String(decoding: data, as: UTF8.self)
     }
 }

@@ -7,6 +7,7 @@ import AppKit
 ///   full bar, covering the whole Touch Bar:
 ///   idle:        [pet] [status] [limits] [3 Clawd roaming…] [‹swipe› skills… board reset night ⚡ skip]
 ///   permission:  [pet] [message…]            [Allow Once] [Always Allow] [Reject]
+///   reset:       [pet] [Use a limit reset?]  [Use Reset] [Cancel]
 ///   sessions:    [pet] [3 Clawd] [‹swipe› ✳ proj-a · editing x · 1m] [✓ proj-b · done 9:41] …
 ///
 /// Each layout is one Touch Bar item holding our own row (see fullBar).
@@ -19,6 +20,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         case idle
         case permission(message: String)
         case sessions
+        case confirmReset
     }
 
     /// Tray pet tapped.
@@ -42,6 +44,8 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     private var mode: Mode = .idle
     /// You opened the sessions list; hook events don't kick you out of it.
     private var browsingSessions = false
+    /// You tapped ↺ reset; the bar holds the confirm step until you answer.
+    private var confirmingReset = false
     private var activity: Activity = .noSession
     private var sessions: [Session] = []
     private var usageLabel: NSTextField?
@@ -61,6 +65,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         barPet.onTap = { [weak self] in self?.onCollapse?() }
         clawd.onTap = { [weak self] in
             guard let self = self else { return }
+            self.confirmingReset = false
             self.browsingSessions = self.mode != .sessions
             self.show(self.browsingSessions ? .sessions : .idle)
         }
@@ -87,7 +92,8 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     }
 
     func show(_ requested: Mode) {
-        let mode = requested == .idle && browsingSessions ? .sessions : requested
+        let mode = requested != .idle ? requested
+            : confirmingReset ? .confirmReset : browsingSessions ? .sessions : .idle
         // Re-presenting an identical bar makes it flicker; skip if unchanged.
         if presentedBar != nil && mode == self.mode { return }
         self.mode = mode
@@ -109,6 +115,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
 
     func dismiss() {
         browsingSessions = false
+        confirmingReset = false
         dismissBar()
     }
 
@@ -178,7 +185,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     /// itself with Auto Layout once it's on the bar: Touch Bar buttons are
     /// wider than the same buttons measured off-screen.
     private func scrollingRow(_ stack: NSStackView, maxWidth: CGFloat?) -> NSScrollView {
-        let scroll = NSScrollView()
+        let scroll = FadingScrollView()
         scroll.drawsBackground = false
         scroll.hasHorizontalScroller = false
         scroll.verticalScrollElasticity = .none
@@ -262,6 +269,16 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             reject.bezelColor = NSColor(srgbRed: 0.45, green: 0.15, blue: 0.12, alpha: 1)
             views.append(reject)
 
+        case .confirmReset:
+            let field = label("Use a limit reset?")
+            field.textColor = .labelColor
+            field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            views.append(field)
+            let use = NSButton(title: "Use Reset", target: self, action: #selector(confirmLimitReset))
+            use.bezelColor = ClaudeLogo.coral.withAlphaComponent(0.7)
+            views.append(use)
+            views.append(NSButton(title: "Cancel", target: self, action: #selector(cancelLimitReset)))
+
         case .sessions:
             views.append(clawd)
             let stack = row()
@@ -277,7 +294,10 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         // Tight left cluster (logo, status, limits, Clawd); a wider gap
         // before the buttons.
         bar.spacing = 6
-        bar.setCustomSpacing(12, after: clawd)
+        // Only when Clawd is in this bar: AppKit throws for a view the stack doesn't hold.
+        if views.contains(where: { $0 === clawd }) {
+            bar.setCustomSpacing(12, after: clawd)
+        }
         bar.detachesHiddenViews = false
         // Exactly one view soaks up spare space; everything else keeps its width.
         let flexible: NSView? = mode == .sessions ? views.last : mode == .idle ? clawd : views.dropFirst().first
@@ -358,14 +378,28 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         try? script.run()
     }
 
+    /// ↺ reset only asks; nothing is typed until you tap Use Reset.
     @objc private func useLimitReset() {
-        // Claude Code asks "Use a reset?" itself, so nothing is spent until
-        // you confirm in the terminal.
+        confirmingReset = true
+        browsingSessions = false
+        show(.idle)
+    }
+
+    @objc private func confirmLimitReset() {
+        confirmingReset = false
+        show(.idle)
+        // Claude Code asks "Use a reset?" too, so it's confirmed twice.
         withTerminal { KeySender.type("/limit-reset", pressReturn: true) }
+    }
+
+    @objc private func cancelLimitReset() {
+        confirmingReset = false
+        show(.idle)
     }
 
     @objc private func startNightProtocol() {
         let prompt = config.nightPrompt
+        NSLog("ClaudeBar: night button tapped")
         withTerminal { KeySender.type(prompt, pressReturn: true) }
     }
 
