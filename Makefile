@@ -3,7 +3,7 @@ BUNDLE = build/$(APP).app
 BINARY = build/$(APP)
 SOURCES = $(wildcard Sources/ClaudeBar/*.swift)
 
-.PHONY: all build bundle install clean
+.PHONY: all build bundle install clean check
 
 all: bundle
 
@@ -21,11 +21,21 @@ bundle: build
 	mkdir -p $(BUNDLE)/Contents/MacOS
 	cp packaging/Info.plist $(BUNDLE)/Contents/
 	cp $(BINARY) $(BUNDLE)/Contents/MacOS/
-	codesign --force --sign - $(BUNDLE) 2>/dev/null || true
+	@# A stable local cert keeps the Accessibility grant across rebuilds; ad-hoc
+	@# signing changes the app's identity every build and macOS drops the grant.
+	@# Create the cert once with packaging/make-signing-cert.sh.
+	id=$$(security find-identity -p codesigning | awk '/"ClaudeBar Local Signing"/{print $$2; exit}'); \
+	codesign --force --sign "$${id:--}" $(BUNDLE) 2>/dev/null || true
 	@echo "Built $(BUNDLE)"
 
 install: bundle
 	./install.sh
+
+# Self-checks for the pure logic (limits, status text, tool descriptions).
+check:
+	mkdir -p build
+	swiftc Tests/main.swift $(filter-out Sources/ClaudeBar/main.swift,$(SOURCES)) -o build/check
+	./build/check
 
 clean:
 	rm -rf .build build
